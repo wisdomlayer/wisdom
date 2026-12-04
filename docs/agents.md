@@ -17,6 +17,7 @@ The skill teaches the agent to run the CLI in its shell, inside the project:
 
 ```sh
 wisdom glance                    # recorded sessions, newest first
+wisdom glance --search "words"   # turns across sessions that hold these words
 wisdom glance latest             # one session: its shape and every turn
 wisdom open t3 --capture latest  # turn 3, whole
 ```

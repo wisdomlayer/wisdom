@@ -63,6 +63,8 @@ Read a session
   wisdom glance                   List recorded sessions, newest first
   wisdom glance <session>         Show one session's shape and every turn
   wisdom glance --commit <commit> Show which recorded steps made each piece of a git commit
+  wisdom glance --search <words>  Find turns across sessions; repeat --search with other words for
+                                  the same thing. --file PATH: turns that changed it. --since DATE
   wisdom open <position> --capture <session>
                                   Read one turn, tool call or subagent, whole
 
@@ -135,7 +137,7 @@ async function main(): Promise<void> {
   const { positionals, values } = parseArgs({ args: separator < 0 ? args : args.slice(0, separator), allowPositionals: true,
     options: {
       data: { type: 'string' }, port: { type: 'string' }, cwd: { type: 'string' }, 'pi-entry': { type: 'string' },
-      help: { type: 'boolean' }, version: { type: 'boolean' }, capture: { type: 'string' }, commit: { type: 'string' }, remote: { type: 'string' }, range: { type: 'string' }, from: { type: 'string' }, at: { type: 'string' },
+      help: { type: 'boolean' }, version: { type: 'boolean' }, capture: { type: 'string' }, commit: { type: 'string' }, search: { type: 'string', multiple: true }, file: { type: 'string' }, since: { type: 'string' }, remote: { type: 'string' }, range: { type: 'string' }, from: { type: 'string' }, at: { type: 'string' },
       'claude-bin': { type: 'string' }, 'no-dashboard': { type: 'boolean' }, 'commit-map': { type: 'string' }, out: { type: 'string' }, redact: { type: 'boolean' }, 'keep-secrets': { type: 'boolean' }, json: { type: 'boolean' }, 'codex-bin': { type: 'string' }, 'setup-hooks': { type: 'boolean' }, 'trust-all-hooks': { type: 'boolean' }, emit: { type: 'boolean' },
       public: { type: 'boolean' }, main: { type: 'string' }, model: { type: 'boolean' }, ignore: { type: 'string', multiple: true },
     } });
@@ -153,7 +155,7 @@ async function main(): Promise<void> {
     handoff: ['cwd', 'port', 'from', 'emit', 'pi-entry', 'claude-bin', 'codex-bin', 'trust-all-hooks'],
     share: ['cwd', 'port', 'out', 'redact', 'keep-secrets'], import: ['cwd', 'port'], export: ['cwd', 'port', 'out', 'redact', 'keep-secrets'],
     clone: ['cwd', 'port', 'pi-entry', 'claude-bin', 'codex-bin', 'trust-all-hooks'],
-    glance: ['cwd', 'commit', 'from', 'at'], open: ['cwd', 'capture', 'from', 'at'],
+    glance: ['cwd', 'commit', 'search', 'file', 'since', 'from', 'at'], open: ['cwd', 'capture', 'from', 'at'],
     guide: ['cwd', 'model', 'ignore'], check: ['cwd', 'range', 'remote'], team: ['cwd', 'remote', 'range', 'commit-map'],
   };
   const allowed = options[command];
@@ -329,7 +331,7 @@ async function main(): Promise<void> {
   };
   const reading = { from: number('--from', values.from), at: number('--at', values.at) };
   if (command === 'open' && !first) throw new Error('Use: wisdom open POSITION --capture CAPTURE|latest');
-  const input = command === 'glance' ? { capture: first, glance: true, commit: values.commit, ...reading } : { capture: values.capture, open: first, ...reading };
+  const input = command === 'glance' ? { capture: first, glance: true, commit: values.commit, search: values.search, file: values.file, since: values.since, ...reading } : { capture: values.capture, open: first, ...reading };
   console.log((await call(await ensureDaemon(dataDir), '/ledger', input)).text);
 }
 

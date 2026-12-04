@@ -6,7 +6,7 @@ schema is `ledgerSchema` in [src/core/schema.ts](../src/core/schema.ts).
 
 ## Requests
 
-One tool (`ledger` over MCP, `POST /ledger` over HTTP, `glance`/`open` in the CLI), six parameters:
+One tool (`ledger` over MCP, `POST /ledger` over HTTP, `glance`/`open` in the CLI), nine parameters:
 
 | Parameter | Meaning |
 | --- | --- |
@@ -14,6 +14,9 @@ One tool (`ledger` over MCP, `POST /ledger` over HTTP, `glance`/`open` in the CL
 | `open` | A position, returned whole (see below). |
 | `capture` | A session ID, a unique prefix of 8 or more characters, or `latest` (the most recently started session with a turn; if none has one, the most recently started). Required with `open`. |
 | `commit` | With `glance` and no `capture` (`wisdom glance --commit <commit>`): a git commit in this project (a hash, branch or `HEAD`). Each changed piece of it, with the recorded steps that made it. See [Commits](#commits). |
+| `search` | With `glance` and no `capture` (`wisdom glance --search <words>`, repeatable): one to eight phrasings of one question. Turns across sessions that hold the words. See [Search](#search). |
+| `file` | With `glance` and no `capture`: only turns that changed a file whose path contains this. Without `search`, all of them, newest first. |
+| `since` | With `search` or `file`: only turns from this day on (`YYYY-MM-DD`, UTC). |
 | `from` | Line to continue from, as a limited response's last line states. |
 | `at` | Read version to pin. Every response states its version. |
 
@@ -66,6 +69,23 @@ Tool rules per harness ([types.ts](../src/harnesses/types.ts) `toolView`):
 
 A `patch` call with no recorded change, or one that failed, is shown in full. Every other
 tool is shown in full. Unknown tools are always shown in full.
+
+## Search
+
+| Text | Meaning |
+| --- | --- |
+| `search · "…" · 3 turns with all the words, 12 with some, best first` | What was searched, and how many turns hold every word of a phrasing, or only some. |
+| `not searched: session <id>, which could not be read: …` | That session's turns are missing from the answer, and why. The others are searched. |
+| `t10 in 7e1f2a3b  claude-code  <time> · …` | A turn, its session, and its call and change facts (subagents included). |
+| `not finished at this version` | The session's last turn, with no finish reported and a call still without its result. It goes last in a word search, because the turn that asks holds the words it asks with. |
+| `match  reply: …` | Where its words are: `input`, `reply`, `command` or `changed file`. `(some of the words)` when it does not hold them all. |
+
+The inputs, all replies, shell commands and changed file names of a turn are searched; tool
+output, patches, thinking and commands that read Wisdom (even if they also do other work) are
+not. Each phrasing ranks turns that hold all its words first (BM25, English word endings
+ignored), then those with some; the phrasings' rankings are merged (reciprocal rank fusion). After three turns a session's others
+go last. No model is used, and the index is in the daemon's memory, never on disk. Shared
+copies are searched at their own versions.
 
 ## Status words
 

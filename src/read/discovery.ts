@@ -4,6 +4,7 @@ import type { SessionStore, SharedInfo, SharedSession } from '../storage/store.j
 import { ledgerSchema, type LedgerRecord, type LedgerRequest, type Manifest } from '../core/schema.js';
 import { EvidenceReader, evidenceVersion } from '../storage/evidence.js';
 import { betterResult, conversation, type Change, type Subagent, type TurnItem } from './conversation.js';
+import { SearchIndex, type SearchSession, type SearchTurn } from './search.js';
 import { adapter } from '../harnesses/index.js';
 import { agentWork, explainsAll, projectOf, readCommit, toRecord, windowStart, windowTurns, workFor, type CommitInfo, type CommitRecord, type RecordStep, type Target } from '../team/commits.js';
 import { gitText, patchId, readFile, readPolicy, recordRef, recordText } from '../team/gitrefs.js';
@@ -35,7 +36,13 @@ export function ledger(captures: SessionStore, input: unknown, shared: SharedSes
   const version = evidenceVersion(captures, request.at);
   if (request.commit !== undefined) {
     if (!request.glance || request.capture) throw new Error('commit goes with glance and no capture: { glance: true, commit: "HEAD" }.');
+    if (request.search || request.file !== undefined || request.since !== undefined) throw new Error('Send either commit or search, file and since.');
     return commitGlance(captures, version, request.commit, request.from, stores);
+  }
+  if (request.search || request.file !== undefined || request.since !== undefined) {
+    if (!request.glance || request.capture) throw new Error('search, file and since go with glance and no capture: { glance: true, search: ["session naming", "rename session"] }.');
+    if (!request.search && request.file === undefined) throw new Error('since goes with search or file.');
+    return searchGlance(captures, version, request, shared, stores);
   }
   if (request.glance && !request.capture) return sessions(captures, version, shared, request.from);
   if (!request.capture) throw new Error('open needs capture: an ID from glance, or "latest".');
@@ -66,8 +73,9 @@ export function resolveCapture(captures: SessionStore, ref: string, version: num
 
 /** Cut at a line boundary under the ceiling. The footer is the only place a response
  * says whether it is complete, and it names the exact request that continues it.
+ * `page` also ends a response where a page of results ends: after `head` lines, then every `size`.
  */
-function respond(lines: string[], from: number | undefined, next: LedgerRequest): string {
+function respond(lines: string[], from: number | undefined, next: LedgerRequest, page?: { head: number; size: number }): string {
   const all: string[] = [];
   let wrapped = false;
   for (const line of lines) {
@@ -78,7 +86,8 @@ function respond(lines: string[], from: number | undefined, next: LedgerRequest)
   const start = (from ?? 1) - 1;
   if (start > 0 && start >= all.length) throw new Error(`from ${from} is past the end: this response has ${all.length} lines.`);
   let end = start, size = 0;
-  while (end < all.length && (end === start || size + all[end].length + 1 <= CEILING)) size += all[end++].length + 1;
+  const stop = page ? page.head + page.size * (Math.floor(Math.max(0, start - page.head) / page.size) + 1) : all.length;
+  while (end < Math.min(all.length, stop) && (end === start || size + all[end].length + 1 <= CEILING)) size += all[end++].length + 1;
   const footer = end < all.length
     ? `limited · lines ${start + 1}–${end} of ${all.length} · continue: ${JSON.stringify({ ...next, from: end + 1 })}`
     : start > 0 ? `complete · lines ${start + 1}–${end} of ${all.length}` : `complete · ${all.length} ${all.length === 1 ? 'line' : 'lines'}`;
@@ -220,6 +229,11 @@ function lastReply(context: Context, records: LedgerRecord[]): string | undefine
  * estimated at four characters each; the harness's own counts include them, unseparated. */
 const shellTools = /^(bash|shell|shell_command|exec_command|powershell|local_shell)$/i;
 const wisdomCommand = /(?:\bwisdom(?:\.cmd)?|cli\.js["']?)\s+(?:[^|;&\n]*\s)?(?:glance|open|guide|check)\b/;
+function shellCommand(context: Context, record: LedgerRecord): string {
+  const input = json(context, record)?.input;
+  const command = input?.command ?? input?.cmd;
+  return Array.isArray(command) ? command.join(' ') : String(command ?? '');
+}
 function wisdomReads(context: Context, records: LedgerRecord[]): { calls: number; chars: number } {
   let calls = 0, chars = 0;
   const finishes = new Map<string, LedgerRecord>();
@@ -228,9 +242,7 @@ function wisdomReads(context: Context, records: LedgerRecord[]): { calls: number
     if (r.type !== 'tool_started' || !r.toolName || !r.toolCallId) continue;
     let reads = /(^|__)ledger$/.test(r.toolName);
     if (!reads && shellTools.test(r.toolName)) {
-      const input = json(context, r)?.input;
-      const command = input?.command ?? input?.cmd;
-      reads = wisdomCommand.test(Array.isArray(command) ? command.join(' ') : String(command ?? ''));
+      reads = wisdomCommand.test(shellCommand(context, r));
     }
     if (!reads) continue;
     calls++;
@@ -341,6 +353,113 @@ function glance(context: Context, from?: number): string {
   }
   if (!turns.length && !outsideWork && !unplaced.length) lines.push('', 'No turns recorded yet.');
   return respond(lines, from, { capture: manifest.captureId, glance: true, at: version });
+}
+
+// ---------- search ----------
+
+/** Results on one page, four lines each. */
+const PAGE = 10, RESULT = 4;
+/** `now` follows the newest version. `old` is the last older version searched, so reading on at a
+ * pinned version never undoes `now`. */
+const indexes = new WeakMap<SessionStore, { now: SearchIndex; old?: { version: number; index: SearchIndex } }>();
+
+function searchIndexes(captures: SessionStore) {
+  return indexes.get(captures) ?? indexes.set(captures, { now: new SearchIndex() }).get(captures)!;
+}
+
+/** After a deletion: only these sessions stay in memory. */
+export function keepSearched(captures: SessionStore, ids: string[]): void {
+  const held = indexes.get(captures);
+  if (!held) return;
+  held.now.keep(new Set(ids));
+  held.old?.index.keep(new Set(ids));
+}
+
+/** Read one more of this project's sessions into its search index, so a search never waits for
+ * them all (and the daemon, meanwhile, for the search). False when every one is in. */
+export function warmSearch(captures: SessionStore): boolean {
+  return searchIndexes(captures).now.warm(searchSessions(captures.database.manifests().map(m => ({ id: m.captureId, store: captures })), captures, captures.database.revision));
+}
+
+function searchSessions(sources: { id: string; store: SessionStore }[], captures: SessionStore, version: number): SearchSession[] {
+  const versions = new Map<SessionStore, Map<string, number>>();
+  return sources.flatMap(({ id, store }) => {
+    const at = store === captures ? version : store.database.revision;
+    const newest = (versions.get(store) ?? versions.set(store, store.database.sessionVersions(at)).get(store)!).get(id);
+    return newest === undefined ? [] : [{ id, stamp: `${store.dataDir}@${newest}`,
+      turns: () => searchTurns({ captures: store, version: at, manifest: store.get(id).manifest, reader: new EvidenceReader(store) }) }];
+  });
+}
+
+/** Turns across sessions that hold the words, or changed the file, best first. Each result
+ * names the position that opens it; the turn itself is the evidence. */
+function searchGlance(captures: SessionStore, version: number, request: LedgerRequest, shared: SharedSession[],
+  stores: (id: string) => SessionStore | undefined): string {
+  const own = captures.database.manifests().map(m => m.captureId);
+  // A shared copy's versions are its own: it is read as it was imported. This project's own recording of a session is the one shown.
+  const copies = shared.filter(s => !own.includes(s.captureId));
+  const sources = [...own.map(id => ({ id, store: captures })), ...copies.flatMap(s => { const store = stores(s.captureId); return store ? [{ id: s.captureId, store }] : []; })];
+  const held = searchIndexes(captures);
+  const wanted = searchSessions(sources, captures, version);
+  let index = held.now;
+  if (version < captures.database.revision) {
+    if (held.old?.version !== version) held.old = { version, index: new SearchIndex() };
+    index = held.old.index;
+  }
+  index.sync(wanted, index === held.now ? undefined : held.now);
+
+  const phrases = request.search ?? [];
+  const storeOf = new Map(sources.map(s => [s.id, s.store]));
+  const hits = index.find({ phrases, file: request.file, since: request.since });
+  const all = hits.filter(hit => hit.match?.all).length;
+  const asked = [phrases.map(p => JSON.stringify(p)).join(', '), request.file === undefined ? '' : `changed ${JSON.stringify(request.file)}`, request.since ? `since ${request.since}` : ''].filter(Boolean).join(' · ');
+  const lines = [`search · ${asked} · ${phrases.length ? `${plural(all, 'turn')} with all the words${hits.length > all ? `, ${number(hits.length - all)} with some` : ''}, best first` : `${plural(hits.length, 'turn')}, newest first`} · version ${version}`,
+    ...[...index.failed].sort(([a], [b]) => a.localeCompare(b)).map(([id, why]) => `not searched: session ${id}, which could not be read: ${why.replace(/\s+/g, ' ')}`)];
+  const shortIds = sources.map(s => short(s.id));
+  const name = (id: string) => shortIds.filter(s => s === short(id)).length > 1 ? id : short(id);
+  if (hits.length) lines.push(`To read one, open its position, such as ${JSON.stringify({ capture: name(hits[0].session), open: hits[0].position })}. A result says where the words are, not that it answers the question.`);
+  lines.push('');
+  const head = lines.length;
+  // Continuing reads the page it names; only those results need their text.
+  const first = Math.max(0, (request.from ?? 1) - 1 - head);
+  const shownFrom = Math.floor(first / RESULT), shownTo = (Math.floor(first / (PAGE * RESULT)) + 1) * PAGE;
+  hits.forEach((hit, i) => {
+    const store = storeOf.get(hit.session)!;
+    const harness = store.get(hit.session).manifest.harness;
+    const match = i >= shownFrom && i < shownTo ? index.snippet(hit) : undefined;
+    lines.push(`${hit.position} in ${name(hit.session)}  ${harness}  ${minute(hit.at)}${store.shared ? `  shared copy from ${store.shared.project}` : ''}${hit.unfinished ? ' · not finished at this version' : ''} · ${hit.facts}`,
+      `${INDENT}${hit.label.padEnd(8)}  ${start(hit.input)}`,
+      `${INDENT}match     ${match ? `${match.from === 'files' ? 'changed file' : match.from === 'commands' ? 'command' : match.from}${hit.match!.all ? '' : ' (some of the words)'}: ${match.text}` : 'changed the file'}`, '');
+  });
+  if (!hits.length) lines.push('No turn matches. Try other words, fewer words, or a file name.');
+  const { from: _from, ...again } = request;
+  return respond(lines, request.from, { ...again, at: version }, { head, size: PAGE * RESULT });
+}
+
+const start = (text: string) => { const flat = text.replace(/\s+/g, ' ').trim(); return flat.length > 160 ? flat.slice(0, 160) + '…' : flat || '(no text)'; };
+
+/** What search reads of each turn: the input, every reply, the commands run and the names of
+ * the files changed, its subagents' included. Tool outputs, patches and thinking are not searched. */
+function searchTurns(context: Context): SearchTurn[] {
+  const { turns, agentTurn, records } = shape(context);
+  const settled = records.filter(r => r.type === 'agent_settled' && !r.agentId);
+  return turns.map((turn, i) => {
+    const main = records.filter(r => !r.agentId && r.requestId === turn.id);
+    const own = records.filter(r => r.agentId ? agentTurn.get(r.agentId) === turn.id : r.requestId === turn.id);
+    const replies = main.filter(r => ['message', 'source_record'].includes(r.type) && r.summary).map(r => {
+      try { return context.reader.read(r, 'content') ?? r.summary; } catch { return r.summary; }
+    });
+    const last = main.filter(r => r.type === 'agent_settled').at(-1);
+    const final = last && !replies.length ? json(context, last)?.lastAssistantMessage : undefined;
+    const commands = own.filter(r => r.type === 'tool_started' && r.toolName && shellTools.test(r.toolName)).map(r => shellCommand(context, r))
+      // Reading Wisdom is not work on the subject: its searches would find themselves.
+      .filter(command => command && !wisdomCommand.test(command));
+    const files = [...new Set(own.filter(r => r.type === 'file_change' && r.path).map(r => r.path!))];
+    return { position: `t${i + 1}`, at: turn.sourceTimestamp ?? turn.observedAt, label: inLabel(turn),
+      facts: [callFacts(own, false), files.length ? `changed ${files.slice(0, 3).join(', ')}${files.length > 3 ? ` and ${plural(files.length - 3, 'more file')}` : ''}` : 'no changes'].join(' · '),
+      input: String(json(context, turn)?.text ?? ''), reply: [...replies, ...(typeof final === 'string' ? [final] : [])].join('\n'),
+      commands: commands.join('\n'), files, unfinished: i === turns.length - 1 && !settled.some(r => r.seq > turn.seq) && calls(own).pending > 0 };
+  });
 }
 
 // ---------- commits ----------

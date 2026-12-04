@@ -136,8 +136,12 @@ Every harness is an adapter; none is central.
 
 ## 6. Known limits (v0)
 
-- The ledger reads one session at a time. There is no search; reverse search from code
-  to the turn that produced it is planned for multi-agent work.
+- Search across sessions matches words, not meaning. Written down before it was added: "where
+  did we do this?" took a glance per session. Measured on recorded sessions (2026-12-03, 14
+  questions worded differently from the turns they ask about): with 2 to 4 agent phrasings the right session was first in 10 and on the first page in 14, in about
+  20 ms and 4,500 characters; with the question as typed, 6 and 13. The person who wrote the
+  phrasings knew the answers, so this is an upper bound. Reverse search from code to the turn
+  that produced it is planned for multi-agent work.
 - What a harness does not report cannot be read (encrypted thinking, tool paths that
   bypass hooks, other processes' edits). Harnesses built with partners can close more of
   this gap.

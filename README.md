@@ -90,6 +90,7 @@ Details in [two ways to record](docs/usage.md#two-ways-to-record).
 | `wisdom handoff codex` | Start another agent that reads the last session first (`--emit`: in the background, reading only) |
 | `wisdom share <id>` / `wisdom import <file>` | Send a session to a teammate, read one you received |
 | `wisdom export <id> --out session.md` | A session as Markdown, for a PR or an issue |
+| `wisdom glance --search "words"` | Find the turns where something was done or said, across sessions |
 | `wisdom glance --commit HEAD` | Which recorded steps made each piece of a commit, with its guide |
 | `wisdom guide model enable` / `disable` | Whether a model writes each commit's guide, instead of the plain one |
 | `wisdom guide <commit> [--model]` | Write one commit's guide now, plain or by a model; `--ignore "<session>: <reason>"` leaves a session out |

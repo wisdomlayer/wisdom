@@ -1,6 +1,6 @@
 ---
 name: wisdom-ledger
-description: Read a recorded coding-agent session (Pi, Claude Code, or Codex) from the Wisdom ledger to review what was asked, done, changed and claimed, or to debug tracked agent work. Two moves, glance and open, return recorded evidence in plain text. Also use it to hand work, a bug or a follow-up to another session (the one that wrote the code, or a new Claude Code or Codex session) with `wisdom handoff`.
+description: Read a recorded coding-agent session (Pi, Claude Code, or Codex) from the Wisdom ledger to review what was asked, done, changed and claimed, to find where something was done or decided across sessions, or to debug tracked agent work. Two moves, glance and open, return recorded evidence in plain text. Also use it to hand work, a bug or a follow-up to another session (the one that wrote the code, or a new Claude Code or Codex session) with `wisdom handoff`.
 ---
 
 # Read a Wisdom session
@@ -10,6 +10,7 @@ Wisdom's background service if it is stopped.
 
 ```sh
 wisdom glance                    # recorded sessions, newest first
+wisdom glance --search "session naming"  # turns across sessions that hold these words
 wisdom glance latest             # one session: its shape and every turn
 wisdom open t3 --capture latest  # turn 3, whole
 ```
@@ -17,7 +18,7 @@ wisdom open t3 --capture latest  # turn 3, whole
 If PowerShell blocks `wisdom`, use `wisdom.cmd`. If `wisdom` is not found, `wisdom track` sets
 `WISDOM_CLI_PATH`: run `node "$env:WISDOM_CLI_PATH" glance latest` (PowerShell) or
 `node "$WISDOM_CLI_PATH" glance latest` (POSIX). If you have a `ledger` tool, it takes the same
-moves as `{glance:true}`, `{capture, glance:true}`, `{glance:true, commit}` and `{capture, open}`, and returns the same text.
+moves as `{glance:true}`, `{capture, glance:true}`, `{glance:true, commit}`, `{glance:true, search}` and `{capture, open}`, and returns the same text.
 
 ## Two moves
 
@@ -32,6 +33,17 @@ moves as `{glance:true}`, `{capture, glance:true}`, `{glance:true, commit}` and 
      only listed by size, or an edit's raw input).
    - `a1` opens a subagent with the same layers; `a1/c2` opens one of its calls.
    - `outside` shows calls and changes recorded outside any turn.
+
+**"Where did we …?"** Don't glance sessions one by one: search. Turn the question into 2 to 4
+short phrasings, using the words people would have written then, and send them together:
+`wisdom glance --search "session naming" --search "rename session" --search "session title"`.
+Their rankings are merged. Search matches words, not meaning, so synonyms are yours to add;
+leave out the question's own words ("where did we"). `--file src/auth` keeps the turns that
+changed such a path (it works alone too, newest first), and `--since 2026-11-01` the later
+ones; use them only when the person said so. Open the best two or three before answering: a
+match says where the words are, not that it answers, and your own session's talk about the
+subject can match too. No good match: try other words before you say it isn't recorded.
+Inputs, replies, commands and changed file names are searched, not tool output or patches.
 
 **From a commit.** `wisdom glance --commit HEAD` (or a hash or branch) lists each piece of the
 commit with the steps that made it: `@@ -2,1 +2,1 @@  t1/c1 in session 7e1f2a3b`. Open a step

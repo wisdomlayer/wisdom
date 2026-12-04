@@ -10,7 +10,7 @@ Where Wisdom is heading. These are plans, not promises, and the order can change
 | --- | --- | --- | --- |
 | Health and controls in Usage | See problems, and repair hooks (backed up, restorable) from a project's own Usage page | M | Done |
 | Storage and delete | See how much space sessions use, and delete one or many old ones with a confirmation | M | Done |
-| Search across sessions | Find a prompt, reply, command or file name, then jump to it | L | Planned |
+| Search across sessions | Find a prompt, reply, command or file name, then jump to it | L | Done in `wisdom glance --search`; not yet in Usage |
 | Mark failed subagents, link forks to parents | Fewer sessions that look complete when they aren't | M | Planned |
 
 ## Next: record without the extra setup

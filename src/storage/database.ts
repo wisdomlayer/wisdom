@@ -97,9 +97,9 @@ export class LedgerDatabase {
 
   /** Each session's newest revision: it moves whenever the session gains or changes a record,
    * so a reader can tell which sessions changed since it last looked (the Commits builder's
-   * session versions). A deleted session is simply absent. */
-  sessionVersions(): Map<string, number> {
-    return new Map(this.sql.prepare('SELECT capture_id AS id, max(revision) AS n FROM records GROUP BY capture_id').all()
+   * session versions, and search). A deleted session is simply absent. */
+  sessionVersions(upTo = this.revision): Map<string, number> {
+    return new Map(this.sql.prepare('SELECT capture_id AS id, max(revision) AS n FROM records WHERE revision<=? GROUP BY capture_id').all(upTo)
       .map(row => [String(row.id), Number(row.n)] as const));
   }
 

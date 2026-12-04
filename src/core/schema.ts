@@ -9,6 +9,9 @@ export const ledgerSchema = z.object({
   glance: z.literal(true).optional().describe('The shape of a session and one entry per turn. Without capture: the recorded sessions, newest first.'),
   open: z.string().min(1).optional().describe('A position from a glance: t3 (a turn), t3/c2 (one tool call), a1 (a subagent), a1/c2, or outside (changes outside any turn).'),
   commit: z.string().min(1).optional().describe('With glance and no capture: a git commit (hash, branch or HEAD) in this project. Each changed piece, with the recorded steps (positions in sessions) that made it, or "not recorded".'),
+  search: z.array(z.string().min(1).max(200)).min(1).max(8).optional().describe('With glance and no capture: find turns across sessions by their words (inputs, replies, commands, changed file names). Give 2 to 4 short phrasings of the same thing; their rankings are merged.'),
+  file: z.string().min(1).optional().describe('With glance and no capture: only turns that changed a file whose path contains this. Works with or without search.'),
+  since: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'use a date such as 2026-11-30').optional().describe('With search or file: only turns from this day on (YYYY-MM-DD, UTC).'),
   from: z.number().int().min(1).optional().describe('Continue a limited response from this line, as its last line says.'),
   at: z.number().int().nonnegative().optional().describe('Read version to pin. Every response states its version; pass it back to read the same snapshot.'),
 }).strict();
