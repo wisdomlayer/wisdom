@@ -166,8 +166,11 @@ two minutes after the commit. A dead job never holds up a push.
 They go into whatever folder git runs hooks from, `core.hooksPath` included. A hook that
 was already there is kept as `<name>.pre-wisdom` and runs first; `wisdom team hooks off`
 puts it back. A hooks folder the repository tracks (Husky's `.husky/`) belongs to the
-team, so Wisdom does not write into it and prints the lines to add instead. While the hooks
-are installed, the daemon's own commit watcher stands aside.
+team, so Wisdom does not write into it and prints the lines to add instead. The daemon's
+commit watcher stands aside only while that `post-commit` hook will keep the record: the
+repository has `wisdom-team.yaml`, or local mode has model guides on. Removing the team
+file leaves the hook files in place until `wisdom team hooks off`. With model guides off,
+those hooks return without keeping a record, and the watcher keeps local records again.
 
 ### When the hooks are missing
 

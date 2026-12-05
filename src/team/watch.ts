@@ -2,8 +2,21 @@ import path from 'node:path';
 import { buildRecord } from '../read/discovery.js';
 import { readCommit } from './commits.js';
 import { postCommitInstalled, retryJobs } from './githooks.js';
-import { commitFiles, gitDirs, gitText, readHead, recordRef, refExists, recorderId, resolve, setRef } from './gitrefs.js';
+import { modelOn } from './guides.js';
+import { commitFiles, gitDirs, gitText, readHead, readPolicy, recordRef, refExists, recorderId, resolve, setRef } from './gitrefs.js';
 import type { SessionStore } from '../storage/store.js';
+
+/** The installed post-commit hook keeps this commit's record. Team mode does, and so does local
+ * mode when model guides are on. A hook left behind after `wisdom-team.yaml` is removed does
+ * not: it returns without a record, so the watcher has to keep one. A team file that cannot be
+ * read does not either. */
+function hookKeepsRecords(project: string, dataDir: string): boolean {
+  if (!postCommitInstalled(project)) return false;
+  try {
+    if (readPolicy(project)) return true;
+  } catch { return false; }
+  return modelOn(dataDir);
+}
 
 /** Notices commits made in the project and keeps a record of each, in local git refs, so the
  * link survives the sessions it points to being cleaned up. No git hook is installed: a
@@ -32,18 +45,17 @@ export class CommitWatcher {
     this.lastPoll = now;
     try {
       if (!gitDirs(this.project)) return [];
-      // Wisdom's post-commit hook (team mode, or local `wisdom guide model enable`) keeps records and has
-      // guides written, so this stands aside, and every 10 s starts again any job that died.
+      // Stand aside only when the hook will keep the record, and every 10 s start again any job that died.
       if (now - this.hooksCheckedAt > 10_000) {
-        this.hooks = postCommitInstalled(this.project); this.hooksCheckedAt = now;
+        this.hooks = hookKeepsRecords(this.project, this.dataDir); this.hooksCheckedAt = now;
         if (this.hooks) for (const sha of retryJobs(this.dataDir)) console.error(`Wisdom started the record job of ${sha.slice(0, 12)} again: the one after the commit did not finish.`);
       }
       if (this.hooks && !force) return [];
       const fast = readHead(this.project);
       const head = fast === null ? resolve(this.project, 'HEAD') : fast;
       if (!head || head === this.head) return [];
-      // A hook installed since the last check keeps this commit's record itself.
-      if (!force && postCommitInstalled(this.project)) { this.hooks = true; this.head = head; return []; }
+      // A hook that will keep this commit's record, installed since the last check.
+      if (!force && hookKeepsRecords(this.project, this.dataDir)) { this.hooks = true; this.head = head; return []; }
       const previous = this.head;
       this.head = head;
       const list = previous ? gitText(this.project, ['rev-list', '--no-merges', '--max-count=50', `${previous}..${head}`]).split('\n').filter(Boolean) : [head];
