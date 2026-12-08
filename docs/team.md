@@ -523,7 +523,7 @@ jobs:
     uses: wisdomlayer/wisdom/.github/workflows/wisdom.yml@v2
     with:
       main: "main"
-      wisdom-version: "0.7.0"
+      wisdom-version: "0.8.0"
       commits: true
       vercel-org-id: "team_..."
       vercel-project-id: "prj_..."
@@ -532,8 +532,8 @@ jobs:
 ```
 
 Its `permissions` grant what the called jobs ask for, and no more: GitHub refuses to start a
-called job that asks for more than its caller grants. A file written before the Pull requests
-tab names `@v1` and lacks `issues: read`; it keeps working as it is, without the tab. To get the
+called job that asks for more than its caller grants. A file written by Wisdom 0.7.0
+names `@v1` and lacks `issues: read`; it keeps working as it is, without the tab. To get the
 tab, run `wisdom commits deploy` again, or change `@v1` to `@v2` and add `issues: read` under
 `permissions` yourself.
 
@@ -556,7 +556,7 @@ jobs:
         with: { fetch-depth: 0 }
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
-      - run: npm install -g @wisdomlayer/wisdom@0.7.0
+      - run: npm install -g @wisdomlayer/wisdom@0.8.0
       - run: wisdom team check --range origin/${{ github.base_ref }}..HEAD
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -588,7 +588,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
       # Pinned: npm's latest may be an older Wisdom without relink. Update it with the team's.
-      - run: npm install -g @wisdomlayer/wisdom@0.7.0
+      - run: npm install -g @wisdomlayer/wisdom@0.8.0
       - run: wisdom team relink --range "${{ github.event.before }}..${{ github.sha }}"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
