@@ -208,7 +208,8 @@ test('team mode: every commit gets its link line, a model writes the guide after
     bob.git('fetch', '-q', 'origin', 'main:main');
     const firstFetch = await call(bobDaemon.connection, '/team', { action: 'fetch' });
     assert.deepEqual([firstFetch.removed, firstFetch.notRemoved], [[deleted.key], 0]);
-    assert.deepEqual(fs.readdirSync(path.join(bob.data, 'shared')), [], 'the copy\'s folder is gone, not only hidden');
+    assert.deepEqual(fs.readdirSync(path.join(bob.data, 'shared'), { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name), [], 'the copy\'s folder is gone, not only hidden');
+    assert(!fs.readFileSync(path.join(bob.data, 'shared', 'copies.json'), 'utf8').includes('alice-session-1'), 'nor is its numbering');
     // A second fetch has nothing left to remove, and says so.
     const secondFetch = await call(bobDaemon.connection, '/team', { action: 'fetch' });
     assert.deepEqual([secondFetch.removed, secondFetch.notRemoved], [[], 0]);

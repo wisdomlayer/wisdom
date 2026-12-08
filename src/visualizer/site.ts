@@ -3,7 +3,7 @@
  * the gate in front of the data. Written for a host by an adapter; Vercel's is here, in the
  * Build Output API layout `vercel deploy --prebuilt` uploads (checked live, commits-build-plan.md):
  *
- *   .vercel/output/config.json                 /data/* and /auth/* go to the gate
+ *   .vercel/output/config.json                 /data/*, /auth/* and /live/* go to the gate
  *   .vercel/output/static/                     the app: public files, never any data
  *   .vercel/output/functions/gate.func/        the gate, with the data inside it: files there are
  *                                              never served directly, only read by its code
@@ -91,8 +91,8 @@ export function writeVercelSite(out: string, options: { app: string; data: strin
     fs.writeFileSync(path.join(fn, '.vc-config.json'), JSON.stringify({ runtime: RUNTIME, handler: 'index.mjs', launcherType: 'Nodejs', shouldAddHelpers: false }, null, 2));
     fs.cpSync(data, path.join(fn, 'data'), { recursive: true });
     fs.writeFileSync(path.join(output, 'config.json'), JSON.stringify({ version: 3, routes: [
-      // Every data and sign-in address is the gate's; nothing there is a file anyone can fetch.
-      { src: '^/(?:data|auth)(?:/.*)?$', dest: '/gate' },
+      // Every data, sign-in and live address is the gate's; nothing there is a file anyone can fetch.
+      { src: '^/(?:data|auth|live)(?:/.*)?$', dest: '/gate' },
     ] }, null, 2));
   }
   const files = fs.readdirSync(output, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile()).length;

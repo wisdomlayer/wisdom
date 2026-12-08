@@ -101,7 +101,8 @@ test('commits deploy: Vercel, the sign-in app from a manifest, its secrets, the 
 
     // The app: for the organization, Metadata read only, no webhook, the confirmed callback.
     assert.equal(new URL(s.manifest.action!).pathname, '/organizations/acme/settings/apps/new');
-    assert.deepEqual(s.manifest.value.default_permissions, { metadata: 'read' });
+    assert.deepEqual(s.manifest.value.default_permissions, { metadata: 'read', pull_requests: 'read', checks: 'read', statuses: 'read', issues: 'read' },
+      'read only: who the reader is, and the Pull requests tab\'s live list');
     assert.deepEqual(s.manifest.value.default_events, []);
     assert.equal(s.manifest.value.hook_attributes.active, false);
     assert.deepEqual(s.manifest.value.callback_urls, [`${DASHBOARD}/auth/callback`]);
@@ -162,6 +163,10 @@ test('commits deploy again: a running dashboard is never replaced by the placeho
     assert.ok(!again.vercel.some(args => args[0] === 'deploy'), 'no placeholder over the live dashboard');
     assert.equal(gh.seen.conversions, conversions, 'no second app');
     assert.deepEqual(again.env, {}, 'the kept app\'s secrets stay as they are');
+    // Kept from before the Pull requests tab: where to add its read access, and who approves it.
+    const said = again.log.join('\n');
+    assert.ok(said.includes('/organizations/acme/settings/apps/wisdom-app-abc123/permissions'), said);
+    assert.match(said, /an owner of acme approves the new permissions: .*\/organizations\/acme\/settings\/installations/);
     assert.equal(parse(fs.readFileSync(path.join(dir, 'wisdom-team.yaml'), 'utf8')).commits.githubApp, 'wisdom-app-abc123');
   } finally { await gh.close(); }
 });

@@ -17,7 +17,7 @@ const HOST = { host: 'dash.example', 'x-forwarded-proto': 'https' };
 /** A stand-in GitHub: sign-in, the repository check, and who a token is. `access` is what it
  * answers for the repository; `down` makes it fail as an outage would. */
 async function github() {
-  const state = { access: 'yes' as 'yes' | 'no' | 'down', exchanged: [] as unknown[] };
+  const state = { access: 'yes' as 'yes' | 'no' | 'down', exchanged: [] as unknown[], graphql: 'ok' as 'ok' | 'forbidden', asked: [] as string[] };
   const server = http.createServer((request, response) => {
     const chunks: Buffer[] = [];
     request.on('data', chunk => chunks.push(chunk));
@@ -31,6 +31,24 @@ async function github() {
       }
       if (state.access === 'down') return send(502, {});
       if (url.pathname === '/user') return send(200, { login: 'maya' });
+      if (url.pathname === '/graphql') {
+        state.asked.push(String(request.headers.authorization));
+        // The sign-in app made before the Pull requests tab: Metadata only.
+        if (state.graphql === 'forbidden') return send(200, { data: { repository: { open: null, closed: null } },
+          errors: [{ type: 'FORBIDDEN', message: 'Resource not accessible by integration' }] });
+        const day = 86_400_000, at = (days: number) => new Date(Date.now() - days * day).toISOString();
+        const pr = (number: number, state: string, days: number, extra = {}) => ({ number, title: `PR ${number}`, state, isDraft: false, updatedAt: at(days),
+          closedAt: state === 'OPEN' ? null : at(days), author: { login: 'leepark' }, headRefName: `b${number}`, isCrossRepository: false,
+          closingIssuesReferences: { nodes: [] }, commits: { nodes: [{ commit: { statusCheckRollup: null } }] }, ...extra });
+        return send(200, { data: { repository: {
+          open: { nodes: [pr(133, 'OPEN', 0, {
+            closingIssuesReferences: { nodes: [{ number: 119, title: 'Retries', state: 'OPEN', repository: { nameWithOwner: 'acme/app' } }, { number: 4, title: 'x', state: 'OPEN', repository: { nameWithOwner: 'other/x' } }] },
+            commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes: [
+              { __typename: 'CheckRun', name: 'wisdom', status: 'IN_PROGRESS', conclusion: null },
+              { __typename: 'CheckRun', name: 'test', status: 'COMPLETED', conclusion: 'FAILURE' },
+              { __typename: 'StatusContext', context: 'ci/legacy', state: 'PENDING' }] } } } }] } })] },
+          closed: { nodes: [pr(124, 'MERGED', 2), pr(99, 'CLOSED', 40)] } } } });
+      }
       if (url.pathname === '/repos/acme/app') {
         if (request.headers.authorization !== 'Bearer tok-1') return send(401, {});
         return state.access === 'yes' ? send(200, { private: true, permissions: { pull: true, push: false } }) : send(404, {});
@@ -173,7 +191,7 @@ test('the Vercel site: the app public, the data only inside the gate, and the ad
   const fn = path.join(output, 'functions', 'gate.func');
   for (const file of ['index.mjs', 'gate.mjs', 'gate.json', '.vc-config.json', 'data/manifest.json', 'data/session/r1/s1/t1.json'])
     assert.ok(fs.existsSync(path.join(fn, file)), file);
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(output, 'config.json'), 'utf8')).routes, [{ src: '^/(?:data|auth)(?:/.*)?$', dest: '/gate' }]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(output, 'config.json'), 'utf8')).routes, [{ src: '^/(?:data|auth|live)(?:/.*)?$', dest: '/gate' }]);
   // The gate needs nothing but Node: it runs from its folder alone.
   assert.doesNotMatch(fs.readFileSync(path.join(fn, 'gate.mjs'), 'utf8'), /from '\.\.?\//);
 
@@ -208,4 +226,29 @@ test('the Vercel site: the app public, the data only inside the gate, and the ad
   // Too much data for one function: a clear stop, nothing half written.
   assert.throws(() => writeVercelSite(path.join(root, 'big'), { app, data, gate: { repo: 'acme/app' }, limit: 10 }), (error: unknown) => error instanceof TooBig && /enterprise/.test(error.message));
   assert.ok(!fs.existsSync(path.join(root, 'big', '.vercel')));
+});
+
+test('the gate: /live/pulls asks GitHub as the reader, for the pull requests now, their checks and issues', async () => {
+  const gh = await github();
+  try {
+    const config = { repo: 'acme/app', api: gh.base, web: gh.base };
+    assert.equal((await get(config, '/live/pulls')).status, 401, 'a reader first');
+    const { session } = await signIn(config);
+    const answer = await get(config, '/live/pulls', `wisdom_session=${session}`);
+    assert.deepEqual([answer.status, answer.headers['Cache-Control']], [200, 'private, no-store']);
+    assert.equal(gh.state.asked.at(-1), 'Bearer tok-1', 'as the reader, never as anyone else');
+    const live = JSON.parse(answer.body!);
+    assert.equal(live.source, 'viewer');
+    assert.deepEqual(live.pulls.map((p: { number: number; state: string }) => [p.number, p.state]), [[133, 'open'], [124, 'merged']], 'closed over 30 days ago: left out');
+    const open = live.pulls[0];
+    assert.deepEqual(open.issues, [{ number: 119, title: 'Retries', state: 'open' }], 'an issue in another repository is left out');
+    assert.deepEqual(open.checks, [{ name: 'wisdom', status: 'IN_PROGRESS' }, { name: 'test', status: 'COMPLETED', conclusion: 'FAILURE' },
+      { name: 'ci/legacy', status: 'PENDING', conclusion: 'PENDING' }]);
+    assert.deepEqual(live.pulls[1].checks, [], 'no checks reported');
+    // A sign-in app that may read only Metadata: the page is told why, and shows the build's list.
+    gh.state.graphql = 'forbidden';
+    assert.deepEqual(JSON.parse((await get(config, '/live/pulls', `wisdom_session=${session}`)).body!), { unavailable: 'permissions' });
+    gh.state.access = 'down';
+    assert.equal((await get(config, '/live/pulls', `wisdom_session=${session}`, Date.now() + RECHECK_MS)).status, 503, 'access is asked again first, as for data');
+  } finally { await gh.close(); }
 });

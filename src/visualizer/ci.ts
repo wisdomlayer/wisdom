@@ -90,7 +90,7 @@ export async function buildTeam(cwd: string, options: { out?: string; public?: b
 // ---------- the team's one workflow file ----------
 
 /** Where Wisdom's reusable workflow is, and the version a team's file follows (policy 5.26). */
-export const REUSABLE = 'wisdomlayer/wisdom/.github/workflows/wisdom.yml@v1';
+export const REUSABLE = 'wisdomlayer/wisdom/.github/workflows/wisdom.yml@v2';
 
 /** `.github/workflows/wisdom.yml` in a team's repository: one job calling Wisdom's reusable
  * workflow, which checks pull requests, relinks after merges, and (with `commits`) builds the
@@ -121,7 +121,8 @@ ${triggers}
 permissions:
   contents: write        # relink pushes Wisdom's link refs (refs/wisdom/...), never a branch
   pull-requests: read
-  checks: write          # the check's result, shown on each pull request
+  checks: write          # the check's result, shown on each pull request${commits ? `
+  issues: read           # the issues each pull request is linked to (the dashboard's Pull requests tab)` : ''}
 jobs:
   wisdom:
     uses: ${REUSABLE}

@@ -80,6 +80,8 @@ test('the workflows: the team\'s one file calls Wisdom\'s reusable one, which ch
   assert.equal(full.jobs.wisdom.secrets.VERCEL_TOKEN, '${{ secrets.WISDOM_VERCEL_TOKEN }}');
   assert.equal(full.permissions.contents, 'write', 'relink pushes link refs');
   assert.equal(full.permissions.checks, 'write', 'a called workflow gets no more than its caller grants: the check run needs it here too');
+  assert.equal(full.permissions.issues, 'read', 'the Pull requests tab: the issues each pull request closes');
+  assert.equal(plain.permissions.issues, undefined, 'no dashboard, no issues to read');
   assert.equal(parse(teamWorkflowText('main', { orgId: 'a', projectId: 'b', public: true })).jobs.wisdom.with.public, true);
 
   // Wisdom's reusable workflow, as published.
@@ -97,6 +99,11 @@ test('the workflows: the team\'s one file calls Wisdom\'s reusable one, which ch
   const order = ['actions/cache', 'wisdom commits build', 'deploy --prebuilt --prod', 'wisdom commits prune'].map(part => steps('commits').indexOf(part));
   assert.ok(order.every((at, k) => at >= 0 && (k === 0 || at > order[k - 1])), `cache, build, deploy, prune, in that order: ${order}`);
   assert.equal(commits.permissions.contents, 'read', 'the dashboard build changes nothing in the repository');
+  // GitHub refuses to start a workflow whose called job asks for more than the caller grants.
+  const rank = (level?: string) => ['none', 'read', 'write'].indexOf(level ?? 'none');
+  for (const [name, job] of Object.entries(reusable.jobs) as [string, { permissions?: Record<string, string> }][])
+    for (const [scope, level] of Object.entries(job.permissions ?? {}))
+      assert.ok(rank(full.permissions[scope]) >= rank(level), `the team's file grants ${scope}: ${level} for the ${name} job`);
 });
 
 test('commits prune: older finished production deployments go, the newest stays, nothing in progress or by hand is touched', async () => {

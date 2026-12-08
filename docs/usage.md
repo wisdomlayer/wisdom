@@ -11,7 +11,7 @@
 | `wisdom handoff <harness\|session-id> [--source <session-id>]` | Continue the work in a new session of any harness, or an existing session, opened in this terminal; it reads another session first. See [handing work on](#handing-work-on). |
 | `wisdom ask <claude\|codex\|session-id> "…"` | The same in the background, reading only: its reply is printed, with the command that continues that session. See [asking a session](#asking-a-session). |
 | `wisdom share <session>...` | A file for a teammate who has Wisdom (they read it with `wisdom import`), after a check for secrets. See [sharing a session](#sharing-a-session). |
-| `wisdom import <file>` | Read a teammate's shared file in this project, read-only. See [reading a shared session](#reading-a-shared-session). |
+| `wisdom import <file>` | Read a teammate's shared file in this project, read-only. `--remove <session>[~N]` takes out the copies you imported. See [reading a shared session](#reading-a-shared-session). |
 | `wisdom clone <session>` | Carry a session on as a new session of the same harness, its history copied. See [cloning a session](#cloning-a-session). |
 | `wisdom export <session>` | Markdown for anyone, no Wisdom needed, after a check for secrets. See [exporting a session](#exporting-a-session). |
 | `wisdom glance [session\|latest]` | List recorded sessions, or show one session's shape and every turn. |
@@ -134,7 +134,14 @@ wisdom import 0f3c8a1e-20261106-1402.wisdom-share
 
 Or drop the file into `.wisdom/shared/`: the daemon imports it within a few seconds, once the file stops changing. A file it can't import is renamed `.rejected`, with the reason in `.wisdom/daemon.log`.
 
-Each imported file becomes its own read-only copy in `.wisdom/shared/<share-id>/`, never merged into your own recordings. Importing the same file again changes nothing. Then read it like any session:
+Each imported file becomes its own read-only copy in `.wisdom/shared/<share-id>/`, never merged into your own recordings. Each copy of a session is numbered: `~1`, `~2`, in the order they came. A copy is known by its records, so `wisdom import` says what it did with each session in the file:
+
+- a new copy (`1 turn, copy ~2`) when the file holds records no copy here has;
+- `already here as ~1` when a copy holds the same records, even from another export of the same session;
+- `older than ~2 here` when a copy here already holds all of its records, so nothing is kept;
+- your own session, recorded in this project, is never copied: reads show your recording.
+
+A number is never moved or given again, even after a copy is removed. Copies `wisdom team fetch` brings are numbered the same way, and fetch keeps all it brings, because it replaces and deletes them itself. When there are several copies, a read opens the one with the most records, the newest number breaking a tie. Then read it like any session:
 
 ```text
 wisdom glance
@@ -148,6 +155,18 @@ session 0f3c8a1e-… · claude-code 2.1.318 · closed · version 24
 shared copy from shop-api, shared 2026-11-06 14:02Z · read-only, as recorded on the sender's machine
 redacted by sender ×2 · patches edited by redaction: notes.txt
 ```
+
+Each session is listed once. With several copies, the header says which one you're reading, and `~N` opens another:
+
+```text
+wisdom glance 0f3c8a1e~1
+…
+copy ~1 · 221 records · not the latest: the plain ID opens ~2 · also here: ~2 (287 records, shared with you from shop-api)
+```
+
+To take out copies you imported, `wisdom import --remove <session>` removes all of that session's copies imported by hand, and `--remove <session>~N` removes one. When a file held several sessions, only that one goes. A copy `wisdom team fetch` brought is refused: it goes when the team deletes the session, or a newer version replaces it. So is your own recording. Numbers of removed copies are not given again.
+
+Sessions that `wisdom team fetch` brought for commits are not listed one by one: `glance` says how many there are, and you read them through their commits (`wisdom glance --commit <commit>`, `wisdom view commits`) or by ID. The dashboard's shared list leaves them out too.
 
 - A shared copy has its own version numbers, so `--at` pins on it stay valid.
 - It can't be resumed, because it's someone else's recording. To carry its work on, clone it (below), or start a new session that reads it: `wisdom handoff claude --source <id>`.
@@ -215,7 +234,7 @@ wisdom open a1 --capture 0f3c8a1e     # a subagent, with the same layers
 wisdom open outside --capture latest  # changes and calls outside any turn
 ```
 
-A recorded session is named by the harness's own session ID, a unique prefix of 8 or more characters, or `latest` (the newest session with a turn). The reply is plain text, the same for the CLI, HTTP (`POST /ledger`) and MCP:
+A recorded session is named by the harness's own session ID, a unique prefix of 8 or more characters, or `latest` (the newest session with a turn). A prefix is matched across your own sessions and the copies teammates shared with you. When it fits more than one session, the command refuses and lists each match with its harness, start time and where it came from (`yours`, `shared with you from <project>`, `fetched for a commit`), so you can give more of the ID. Codex and Pi IDs begin with a timestamp, so sessions started in the same minute share their first 8 characters. When several copies hold the same session, a read opens the one with the most records. The reply is plain text, the same for the CLI, HTTP (`POST /ledger`) and MCP:
 
 ```text
 session 0f3c8a1e-… · claude-code · closed (exit-0) · version 55

@@ -1,8 +1,10 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Change, Commit, Index, Manifest } from '@contract';
 import { signInHref, useData, useGate, useManifest } from '@/lib/data';
+import { usePulls } from '@/lib/live';
+import { usePanelWidth } from '@/lib/panel';
 import { go, useRoute, type Route } from '@/lib/route';
 import { PLACE, SINCE, STATUS, TONE, ago, plural, reasonWords, setPlace, short } from '@/lib/words';
 import { Dot, StateNote } from './bits';
@@ -11,6 +13,7 @@ import { ChangeView } from './ChangeView';
 import { CommitView } from './CommitView';
 import { PeopleView, PersonPanel, SessionsView } from './ExploreViews';
 import { MainView } from './MainView';
+import { IssuePanel, PullPanel, PullsView } from './PullsView';
 import { SessionsPanel, parseOpening } from './SessionsPanel';
 
 const THEMES = ['light', 'dark', 'night'] as const;
@@ -37,7 +40,7 @@ export function App() {
         <div className="card state-note">
           {gate.need === 'sign-in' ? <>
             <b>Sign in to read this dashboard</b>
-            <p>It shows commits and the recorded sessions behind them, for people who can read the repository on GitHub. Signing in asks GitHub only who you are and whether you can read it.</p>
+            <p>It shows commits and the recorded sessions behind them, for people who can read the repository on GitHub. Signing in lets it ask GitHub, as you, who you are, whether you can read the repository, and how its pull requests, their checks and issues stand. It can only read, never change anything.</p>
             <p><a className="pos big" href={signInHref()}>Sign in with GitHub</a></p>
           </> : <>
             <b>Your GitHub account can&apos;t read {gate.repo ?? 'this repository'}</b>
@@ -53,14 +56,14 @@ export function App() {
     <div className="shell">
       <TopBar repository={manifest?.repository} mode={manifest?.mode} readAt={manifest?.snapshot.readAt} newer={newer} />
       <div className="body">
-        <Nav route={route} index={index.data} />
+        <Nav route={route} index={index.data} repository={manifest?.repository} />
         <main className="main">
           {error ? <StateNote title="No Commits data here yet">{error} The Commits build writes it (wisdom commits deploy, or wisdom view commits on this machine).</StateNote>
             : index.error ? <StateNote title="This build could not be read">{index.error}</StateNote>
             : !index.data ? <StateNote title="Reading…" />
             : <View route={route} index={index.data} manifest={manifest!} selected={selected} onSelect={setSelected} onMainPick={pickOnMain} />}
         </main>
-        <aside className="inspector">{index.data && manifest && <Panel route={route} index={index.data} manifest={manifest} selected={selected} />}</aside>
+        <Inspector>{index.data && manifest && <Panel route={route} index={index.data} manifest={manifest} selected={selected} onSelect={setSelected} />}</Inspector>
       </div>
     </div>
   );
@@ -70,6 +73,7 @@ function View({ route, index, manifest, selected, onSelect, onMainPick }: { rout
   onSelect: (key?: string) => void; onMainPick: (key: string) => void }) {
   switch (route.view) {
     case 'main': return <MainView index={index} selected={selected} onSelect={onSelect} />;
+    case 'pulls': return <PullsView index={index} manifest={manifest} selected={selected} onSelect={onSelect} />;
     case 'branches': return <BranchesView index={index} mode={manifest.mode} selected={selected} onSelect={onSelect} />;
     case 'commit': return <CommitView key={route.sha} sha={route.sha} via={route.change} index={index} manifest={manifest} onSelect={onSelect} />;
     case 'change': return <ChangeView key={route.id} id={route.id} index={index} manifest={manifest} selected={selected} onSelect={onSelect} onMainPick={onMainPick} />;
@@ -111,20 +115,25 @@ function TopBar({ repository, mode, readAt, newer }: { repository?: string; mode
   );
 }
 
-function Nav({ route, index }: { route: Route; index?: Index }) {
+function Nav({ route, index, repository }: { route: Route; index?: Index; repository?: string }) {
+  // The open count as GitHub says now, once a page has read it; the build's until then.
+  const { pulls } = usePulls(index?.pulls, repository, false);
   const recent = index?.branches.filter(b => Date.now() - Date.parse(b.lastActiveAt) <= 30 * 86_400_000).length;
   const item = (to: Route, label: string, count: number | undefined, on: boolean) => (
     <button className={on ? 'on' : ''} onClick={() => go(to)}><span className="text">{label}</span>{count !== undefined && <span className="count">{count}</span>}</button>
   );
   // A change page belongs under Active branches while its branch is active, under main once landed.
   const activeChange = route.view === 'change' ? route.id : route.view === 'commit' ? route.change : undefined;
-  const onBranches = route.view === 'branches' || !!activeChange && !!index?.branches.some(b => b.change === activeChange)
-    || route.view === 'commit' && !!index?.branches.some(b => b.recent.some(c => c.sha === route.sha));
-  const onMain = !onBranches && (route.view === 'main' || route.view === 'change' || route.view === 'commit');
+  // With the Pull requests tab, an open pull request's pages belong under it.
+  const onPulls = route.view === 'pulls' || !!activeChange && !!index?.pulls?.some(p => p.state === 'open' && p.change?.id === activeChange);
+  const onBranches = !onPulls && (route.view === 'branches' || !!activeChange && !!index?.branches.some(b => b.change === activeChange))
+    || !onPulls && route.view === 'commit' && !!index?.branches.some(b => b.recent.some(c => c.sha === route.sha));
+  const onMain = !onBranches && !onPulls && (route.view === 'main' || route.view === 'change' || route.view === 'commit');
   return (
     <nav className="nav">
       <div className="group">Project</div>
       {item({ view: 'main' }, index?.main ?? 'main', index?.changes.entries.length, onMain)}
+      {index?.pulls && item({ view: 'pulls' }, 'Pull requests', pulls.filter(p => p.state === 'open').length, onPulls)}
       {item({ view: 'branches' }, 'Active branches', recent, onBranches)}
       <div className="group">Explore</div>
       {item({ view: 'people' }, 'People', index?.people.length, route.view === 'people')}
@@ -133,8 +142,41 @@ function Nav({ route, index }: { route: Route; index?: Index }) {
   );
 }
 
+/** The right panel's frame (policy 5.40): a grip on its left edge to drag it wider or narrower
+ * (a double-click resets it), and Expand / Restore, to read turns and outputs at length. */
+function Inspector({ children }: { children: ReactNode }) {
+  const { wide, drag, expand, restore, reset } = usePanelWidth();
+  const [dragging, setDragging] = useState(false);
+  const start = (e: React.PointerEvent<HTMLDivElement>) => {
+    const grip = e.currentTarget, right = grip.parentElement!.getBoundingClientRect().right;
+    grip.setPointerCapture(e.pointerId);
+    setDragging(true);
+    const move = (ev: PointerEvent) => drag(right - ev.clientX);
+    const up = (ev: PointerEvent) => {
+      drag(right - ev.clientX, true);
+      setDragging(false);
+      grip.removeEventListener('pointermove', move);
+      grip.removeEventListener('pointerup', up);
+    };
+    grip.addEventListener('pointermove', move);
+    grip.addEventListener('pointerup', up);
+  };
+  return (
+    <>
+      <div className={`grip ${dragging ? 'drag' : ''}`} role="separator" aria-orientation="vertical" aria-label="Resize the panel"
+        title="Drag to resize the panel · double-click to reset" onPointerDown={start} onDoubleClick={reset} />
+      <aside className="inspector">
+        <div className="panel-tools"><span>Panel</span><span className="spacer" />
+          <button className="plain" onClick={wide ? restore : expand} title={wide ? 'Back to the width you had' : 'Widen the panel to read turns and outputs'}>
+            {wide ? '⤡ Restore' : '⤢ Expand'}</button></div>
+        {children}
+      </aside>
+    </>
+  );
+}
+
 /** The right panel: a preview of what was picked on a canvas, one click from its page. */
-function Panel({ route, index, manifest, selected }: { route: Route; index: Index; manifest: Manifest; selected?: string }) {
+function Panel({ route, index, manifest, selected, onSelect }: { route: Route; index: Index; manifest: Manifest; selected?: string; onSelect: (key?: string) => void }) {
   const [kind, key] = selected ? [selected.slice(0, selected.indexOf(':')), selected.slice(selected.indexOf(':') + 1)] : [];
   const change = useData<Change>(kind === 'change' ? `change/${key}.json` : undefined).data;
   const commit = useData<Commit>(kind === 'commit' ? `commit/${key}.json` : undefined).data;
@@ -142,6 +184,7 @@ function Panel({ route, index, manifest, selected }: { route: Route; index: Inde
   // Sessions open in the panel scoped to the page: behind this commit, in this change, or all.
   const pageCommit = useData<Commit>(route.view === 'commit' ? `commit/${route.sha}.json` : undefined).data;
   const pageChange = useData<Change>(route.view === 'change' ? `change/${route.id}.json` : undefined).data;
+  const { pulls, live } = usePulls(index.pulls, manifest.repository, false);
   const opening = parseOpening(selected);
   if (opening || route.view === 'commit' && !selected) {
     const [keys, scope, here] = pageCommit ? [pageCommit.sessionsNamed.map(s => s.key), `behind ${short(pageCommit.sha)}`,
@@ -150,6 +193,9 @@ function Panel({ route, index, manifest, selected }: { route: Route; index: Inde
       : [index.sessions.map(s => s.key), 'in this project', undefined];
     return <SessionsPanel key={selected ?? ''} keys={keys} scope={scope} opening={opening} here={here} index={index} manifest={manifest} />;
   }
+  const pull = kind === 'pull' ? pulls.find(p => String(p.number) === key) : undefined;
+  if (pull) return <PullPanel key={key} pull={pull} live={live} builtAt={manifest.snapshot.readAt} selected={selected} onSelect={onSelect} />;
+  if (kind === 'issue' && key) return <IssuePanel key={key} number={Number(key)} pulls={pulls} days={index.pullDays ?? 30} onSelect={onSelect} />;
   if (kind === 'person' && key) return <PersonPanel name={key} index={index} manifest={manifest} />;
   if (branch) return (
     <>
@@ -199,6 +245,13 @@ function Panel({ route, index, manifest, selected }: { route: Route; index: Inde
   );
   if (route.view === 'people') return <div className="helptext"><span className="kicker">People</span><h3>Click a person</h3><p>Their recent changes and the sessions they recorded open here.</p></div>;
   if (route.view === 'sessions') return <div className="helptext"><span className="kicker">Sessions</span><h3>Click a session</h3><p>It opens here with its turns; a turn opens to the chat view, as the Usage dashboard shows it.</p></div>;
+  if (route.view === 'pulls') return (
+    <div className="helptext">
+      <span className="kicker">Pull requests</span><h3>Open, and recently closed</h3>
+      <p>One with a page here opens to it: its commits and the sessions behind them. One without, closed without merging or newer than this build, shows what GitHub said about it here.</p>
+      <p>Click an issue to see every pull request linked to it.</p>
+    </div>
+  );
   if (route.view === 'branches') return (
     <div className="helptext">
       <span className="kicker">Active branches</span><h3>Work not on main yet</h3>

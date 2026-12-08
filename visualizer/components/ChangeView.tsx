@@ -4,10 +4,12 @@ import { useState } from 'react';
 import type { Change, Commit, CommitSummary, Index, Manifest, SessionSummary, SessionTurns, Status } from '@contract';
 import { sessionPath } from '@contract';
 import { useData, useMany } from '@/lib/data';
+import { usePulls } from '@/lib/live';
 import { go } from '@/lib/route';
 import { BASIS, COLOR, HOW, LINE, PLACE, RANK, STATUS, TONE, plural, reasonWords, short } from '@/lib/words';
 import { Avatar, Crumbs, Dot, FoundPath, Head, Legend, Needs, Seg, StateNote, type NeedItem } from './bits';
 import { Canvas } from './Canvas';
+import { CheckBadge, IssueChips, LiveNote } from './PullsView';
 
 const isMerge = (c: CommitSummary) => c.parents.length > 1;
 
@@ -18,6 +20,8 @@ export function ChangeView({ id, index, manifest, selected, onSelect, onMainPick
   const [mode, setMode] = useState<'canvas' | 'list'>('canvas');
   // Each commit's file says which turns it points to and whether it has a guide.
   const commits = useMany<Commit>(change ? change.commits.map(c => `commit/${c.sha}.json`) : []);
+  // An open pull request's checks and issues, as GitHub says now (policy 5.40).
+  const { pulls, live } = usePulls(index.pulls, manifest.repository, change?.state === 'open' && !!change.pr);
   if (missing) return <StateNote title="No such change in this build">It may have been renamed, or it is older than this build reads.</StateNote>;
   if (error) return <StateNote title="This change could not be read">{error}</StateNote>;
   if (!change) return <StateNote title="Reading…" />;
@@ -27,6 +31,7 @@ export function ChangeView({ id, index, manifest, selected, onSelect, onMainPick
   const sessions = change.sessions.map(key => index.sessions.find(s => s.key === key)).filter((s): s is SessionSummary => !!s);
   const people = new Set([change.author, ...change.commits.map(c => c.author), ...sessions.map(s => s.person)]);
   const open = change.state === 'open';
+  const pull = change.pr ? pulls.find(p => p.number === change.pr) : undefined;
   const name = change.pr ? `#${change.pr} ${change.title}` : change.title;
   const from = change.branch ? <> from <code>{change.branch}</code></> : null;
   const who = open ? <>{change.author} wants to merge {plural(change.commits.length, 'commit')}{from} into <code>{index.main}</code></>
@@ -46,7 +51,7 @@ export function ChangeView({ id, index, manifest, selected, onSelect, onMainPick
 
   return (
     <>
-      <Crumbs parts={[open ? { label: 'Active branches', open: () => go({ view: 'branches' }) } : { label: index.main, open: () => go({ view: 'main' }) }, { label: name }]} />
+      <Crumbs parts={[open ? (change.pr && index.pulls ? { label: 'Pull requests', open: () => go({ view: 'pulls' }) } : { label: 'Active branches', open: () => go({ view: 'branches' }) }) : { label: index.main, open: () => go({ view: 'main' }) }, { label: name }]} />
       <div className="card">
         <span className="kicker">{change.pr ? `Pull request #${change.pr} · ${change.state}` : `${change.branch ? 'Branch' : 'Change'} · ${change.state}`}</span>
         <h1>{change.title}</h1>
@@ -54,6 +59,10 @@ export function ChangeView({ id, index, manifest, selected, onSelect, onMainPick
         <div className="facts"><span><b>{change.commits.length}</b> commits</span><span><b>{sessions.length}</b> sessions</span><span><b>{people.size}</b> {people.size === 1 ? 'person' : 'people'}</span></div>
         <p className="verdict">{sentence(real, change)}</p>
         <Needs items={needs} more={() => setMode('list')} />
+        {pull && <div className="row" style={{ marginTop: 12, gap: 10 }}>
+          {pull.state === 'open' && pull.checks && <CheckBadge checks={pull.checks} long />}
+          <span className="small muted">Linked issues</span><IssueChips issues={pull.issues} selected={selected} onSelect={onSelect} wrap />
+          <span className="spacer" />{pull.state === 'open' && <LiveNote live={live} builtAt={manifest.snapshot.readAt} />}</div>}
       </div>
       {change.landed && <Landed change={change} onMainPick={onMainPick} />}
       <div className="card">

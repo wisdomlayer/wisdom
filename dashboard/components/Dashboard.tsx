@@ -91,7 +91,7 @@ export function Dashboard() {
   useEffect(() => {
     if (live.status !== 'live') return;
     read<{ projects: Project[] }>({ view: 'projects' }).then(result => { setProjects(result.projects); setError(undefined); }, e => setError(e.message));
-    read<{ sessions: Session[] }>({ view: 'shared' }).then(result => setShared(result.sessions), e => setError(e.message));
+    read<{ sessions: Session[] }>({ view: 'shared' }).then(result => setShared(result.sessions.filter(session => !session.fetched)), e => setError(e.message));
   }, [live.status, live.readVersion, deletions]);
   const workspace = view.workspace ?? projects?.[0]?.workspaceRoot;
   useEffect(() => {

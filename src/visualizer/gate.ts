@@ -7,6 +7,7 @@
  *   /auth/me         who is signed in (the app shows it)
  *   /auth/logout     forget the sign-in
  *   /data/<path>     a data file, only for a signed-in reader; asked of GitHub again every 10 minutes
+ *   /live/pulls      the pull requests as GitHub says they are now, asked as the reader (policy 5.40)
  *
  * The viewer's token rides in their own cookie, encrypted with a key only the host holds
  * (AES-256-GCM), so nothing is stored anywhere else. A sign-in lasts at most 8 hours. When
@@ -16,6 +17,7 @@
  * imported, so the build copies this file as it is next to a host's small adapter (vercel.ts).
  */
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import type { LiveAnswer, LiveCheck, LivePull } from './contract.js';
 
 export interface GateConfig {
   /** owner/name: the repository a viewer must be able to read. */
@@ -108,6 +110,8 @@ export async function gate(request: GateRequest, config: GateConfig, secrets: Ga
   const withCookie = (response: GateResponse): GateResponse => refreshed.length ? { ...response, headers: { ...response.headers, 'Set-Cookie': refreshed } } : response;
   if (url.pathname === '/auth/me') return withCookie({ status: 200, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
     body: JSON.stringify({ login: session.login, repo: config.repo }) });
+  if (url.pathname === '/live/pulls') return withCookie({ status: 200, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'private, no-store' },
+    body: JSON.stringify(await livePulls(ask, api, config.repo, session.token, now)) });
   if (url.pathname.startsWith('/data/')) {
     const file = dataPath(url.pathname.slice('/data/'.length));
     if (!file) return text(404, 'Not in this build');
@@ -125,6 +129,60 @@ async function mayRead(ask: typeof fetch, api: string, repo: string, token: stri
     if (response.status === 401 || response.status === 403 || response.status === 404) return 'no';
     return 'unknown';
   } catch { return 'unknown'; }
+}
+
+/** How far back closed pull requests are listed, as the build lists them (PULL_DAYS). */
+export const LIVE_DAYS = 30;
+
+const PULL_FIELDS = `number title state isDraft updatedAt closedAt author { login } headRefName isCrossRepository
+  closingIssuesReferences(first: 20) { nodes { number title state repository { nameWithOwner } } }
+  commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
+    __typename ... on CheckRun { name status conclusion } ... on StatusContext { context state } } } } } } }`;
+
+/** The open pull requests and those closed in the last LIVE_DAYS days, with their issues and
+ * their newest commit's checks: one GraphQL question, as the reader (their token, the sign-in
+ * app's permissions). Never cached: each reader sees what GitHub shows them. */
+export async function livePulls(ask: typeof fetch, api: string, repo: string, token: string, now = Date.now()): Promise<LiveAnswer> {
+  const [owner, name] = repo.split('/');
+  const query = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {
+    open: pullRequests(states: OPEN, first: 50, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { ${PULL_FIELDS} } }
+    closed: pullRequests(states: [CLOSED, MERGED], first: 50, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { ${PULL_FIELDS} } } } }`;
+  const graphql = /\/api\/v3$/.test(api) ? api.replace(/\/api\/v3$/, '/api/graphql') : `${api}/graphql`;
+  let body: { data?: { repository?: { open?: { nodes?: any[] }; closed?: { nodes?: any[] } } | null }; errors?: { type?: string; message?: string }[] };
+  try {
+    const response = await ask(graphql, { method: 'POST', body: JSON.stringify({ query, variables: { owner, name } }),
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', 'Content-Type': 'application/json', 'User-Agent': 'wisdom-commits' } });
+    if (response.status === 403 || response.status === 429) return { unavailable: 'limit', ...resetOf(response) };
+    if (!response.ok) return { unavailable: 'unreachable' };
+    body = await response.json() as typeof body;
+  } catch { return { unavailable: 'unreachable' }; }
+  // The sign-in app made before the Pull requests tab may read only Metadata: GitHub says FORBIDDEN.
+  if (body.errors?.some(e => e.type === 'FORBIDDEN' || /not accessible by integration/i.test(e.message ?? ''))) return { unavailable: 'permissions' };
+  if (body.errors?.some(e => e.type === 'RATE_LIMITED')) return { unavailable: 'limit' };
+  const found = body.data?.repository;
+  if (!found?.open || !found.closed) return { unavailable: body.data?.repository === null ? 'not-found' : 'unreachable' };
+  const since = new Date(now - LIVE_DAYS * 86_400_000).toISOString();
+  const pulls = [...found.open.nodes ?? [], ...(found.closed.nodes ?? []).filter(p => (p?.closedAt ?? '') >= since)].filter(Boolean).map(p => livePull(p, repo));
+  return { readAt: new Date(now).toISOString(), source: 'viewer', days: LIVE_DAYS, pulls };
+}
+
+function livePull(p: any, repo: string): LivePull {
+  const contexts: any[] = p.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts?.nodes ?? [];
+  const checks: LiveCheck[] = contexts.filter(Boolean).map(c => c.__typename === 'StatusContext'
+    ? { name: String(c.context ?? ''), status: c.state === 'PENDING' || c.state === 'EXPECTED' ? 'PENDING' : 'COMPLETED', conclusion: String(c.state ?? '') }
+    : { name: String(c.name ?? ''), status: String(c.status ?? ''), ...(c.conclusion ? { conclusion: String(c.conclusion) } : {}) });
+  return { number: Number(p.number), title: String(p.title ?? ''), state: p.state === 'MERGED' ? 'merged' : p.state === 'OPEN' ? 'open' : 'closed',
+    ...(p.isDraft ? { draft: true } : {}), author: String(p.author?.login ?? ''), branch: String(p.headRefName ?? ''), fork: !!p.isCrossRepository,
+    updatedAt: String(p.updatedAt ?? ''), ...(p.closedAt ? { closedAt: String(p.closedAt) } : {}),
+    issues: (p.closingIssuesReferences?.nodes ?? []).filter((i: any) => i && (!i.repository?.nameWithOwner || i.repository.nameWithOwner.toLowerCase() === repo.toLowerCase()))
+      .map((i: any) => ({ number: Number(i.number), title: String(i.title ?? ''), state: i.state === 'OPEN' ? 'open' : 'closed' })),
+    checks };
+}
+
+/** When GitHub's limit comes back, from its own header. */
+function resetOf(response: Response): { resetAt?: string } {
+  const reset = Number(response.headers.get('x-ratelimit-reset'));
+  return reset > 0 ? { resetAt: new Date(reset * 1000).toISOString() } : {};
 }
 
 async function whoIs(ask: typeof fetch, api: string, token: string): Promise<string> {

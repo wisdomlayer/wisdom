@@ -112,7 +112,7 @@ export async function startDaemon(dataDir: string, port = 7434, options: { dashb
   try { captures = new Captures(dataDir); }
   catch (error) { fs.unlinkSync(lock); throw error; }
   captures.deferCloses = true;
-  const library = new SharedLibrary(path.join(dataDir, 'shared'));
+  const library = new SharedLibrary(path.join(dataDir, 'shared'), () => captures.database.manifests().map(m => m.captureId));
   const watcher = new CommitWatcher(captures, dataDir);
   const checks = doctor(dataDir);
   // What a deletion took out must not stay in the search index either.
@@ -145,7 +145,11 @@ export async function startDaemon(dataDir: string, port = 7434, options: { dashb
       const input = await body(request);
       if (url.pathname === '/ledger') { send(200, { text: await readLedger(captures, library, input) }); return; }
       if (url.pathname === '/view') { send(200, readView(captures, library, viewSchema.parse(input))); return; }
-      if (url.pathname === '/import') { send(200, importShare(captures, library, input)); return; }
+      if (url.pathname === '/import') {
+        const remove = (input as { remove?: unknown })?.remove;
+        if (typeof remove === 'string') { const result = library.removeByHand(captures, remove); forgetSearched(); send(200, result); return; }
+        send(200, importShare(library, input)); return;
+      }
       // Every hook and the Pi extension: the session the event names picks its record.
       if (url.pathname === '/observe') {
         const record = captures.route(hookSchema.parse(input));
@@ -159,6 +163,10 @@ export async function startDaemon(dataDir: string, port = 7434, options: { dashb
           if (!link) throw new Error(`No recorded session took handoff ${handoff}.`);
           send(200, { captureId: link.captureId }); return;
         }
+        // A session as a person typed it (handoff, ask): named as glance names it, across this
+        // project's sessions and the copies here, so every command refuses the same ambiguities.
+        const name = (input as any)?.name;
+        if (typeof name === 'string') { send(200, { captureId: library.name(captures, name)?.captureId ?? null }); return; }
         // Resuming starts a harness, so it takes the exact session ID only: never a guess.
         const { captureId, harness, workspaceRoot, source } = captures.get(String((input as any)?.session ?? '')).manifest;
         send(200, { captureId, harness, workspaceRoot, source }); return;
@@ -223,14 +231,11 @@ export async function startDaemon(dataDir: string, port = 7434, options: { dashb
   return { connection, captures, watcher, close, closed };
 }
 
-/** Import a share file named by an absolute path. Sessions also recorded here are named,
- * because this project's own recording is the one every read shows.
- */
-function importShare(captures: Captures, library: SharedLibrary, input: unknown) {
+/** Import a share file named by an absolute path, by hand: what happened to each session in it
+ * (a new copy, already here, older than a copy here, or recorded in this project). */
+function importShare(library: SharedLibrary, input: unknown) {
   const file = (input as { file?: unknown })?.file;
   if (typeof file !== 'string' || !path.isAbsolute(file)) throw new Error('Name the share file by its full path.');
-  const { store, added } = library.import(file);
-  const own = new Set(captures.database.manifests().map(manifest => manifest.captureId));
-  const sessions = library.sessions().filter(session => store.ids.includes(session.captureId));
-  return { added, shared: store.shared, sessions, alsoRecordedHere: sessions.map(s => s.captureId).filter(id => own.has(id)) };
+  const { added, sessions, header } = library.importByHand(file);
+  return { added, sessions, shared: { project: header.sessions[0]?.project ?? 'unknown', sharedAt: header.createdAt, redactions: header.redactions.length } };
 }

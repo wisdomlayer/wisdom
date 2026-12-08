@@ -139,6 +139,7 @@ test('with GitHub: pull request titles, branches and open pull requests, and use
     ...(merged ? { merged_at: '2026-11-20T00:00:00Z' } : {}), user: { login }, head: { ref: branch, repo: { full_name: 'acme/app' } } });
   const commits = (list: { sha: string; login: string; email?: string }[]) => list.map(c => ({ sha: c.sha, author: { login: c.login }, commit: { author: { email: c.email } } }));
   const page = '?per_page=100&page=1';
+  const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString();
   const stub = await githubStub({
     '/pulls?state=open&per_page=100&page=1': [pull(130, 'Exponential backoff', 'leepark', 'feat/x', false)],
     '/pulls/121': pull(121, 'Bump express to 5.1', 'sokafor', 'chore/express-5'),
@@ -147,6 +148,19 @@ test('with GitHub: pull request titles, branches and open pull requests, and use
     [`/pulls/121/commits${page}`]: commits([{ sha: f.x1, login: 'mayachen', email: 'maya@example.com' }]),
     [`/pulls/124/commits${page}`]: commits([{ sha: f.g1, login: 'leepark' }, { sha: f.g2, login: 'leepark' }]),
     [`/pulls/126/commits${page}`]: [], [`/pulls/130/commits${page}`]: [],
+    // Closed ones, most recently updated first: one merged, one closed without merging, one too old.
+    '/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=1': [
+      { ...pull(124, 'Healthcheck endpoint', 'leepark', 'feat/healthz'), updated_at: daysAgo(2), closed_at: daysAgo(2) },
+      { ...pull(127, 'Try a new logger', 'sokafor', 'try/logger', false), state: 'closed', updated_at: daysAgo(5), closed_at: daysAgo(5) },
+      { ...pull(99, 'Old work', 'sokafor', 'old', false), state: 'closed', updated_at: daysAgo(40), closed_at: daysAgo(40) },
+    ],
+    // Linked issues, from GraphQL: one in this repository, one elsewhere (left out).
+    '/graphql': { data: { repository: {
+      p130: { closingIssuesReferences: { nodes: [{ number: 119, title: 'Retries hammer the API', state: 'OPEN', repository: { nameWithOwner: 'acme/app' } },
+        { number: 7, title: 'Elsewhere', state: 'OPEN', repository: { nameWithOwner: 'other/repo' } }] } },
+      p124: { closingIssuesReferences: { nodes: [{ number: 119, title: 'Retries hammer the API', state: 'OPEN', repository: { nameWithOwner: 'acme/app' } }] } },
+      p127: { closingIssuesReferences: { nodes: [] } },
+    } } },
   });
   try {
     const github = await gatherGitHub(githubApi(f.dir, 'origin', stub.env)!, f.dir, 'refs/heads/main');
@@ -165,6 +179,19 @@ test('with GitHub: pull request titles, branches and open pull requests, and use
     assert.equal(index.branches[0].change, '130');
     const open = files.get('change/130.json') as C.Change;
     assert.deepEqual([open.state, open.title, open.pr], ['open', 'Exponential backoff', 130]);
+    // The Pull requests tab: open, and closed in the last 30 days, each with its issues and its page when there is one.
+    assert.equal(index.pullDays, 30);
+    const pulls = index.pulls!;
+    assert.deepEqual(pulls.map(p => [p.number, p.state]).sort(), [[124, 'merged'], [127, 'closed'], [130, 'open']], 'one 40 days old is left out');
+    const of = (n: number) => pulls.find(p => p.number === n)!;
+    assert.deepEqual(of(130).issues, [{ number: 119, title: 'Retries hammer the API', state: 'open' }], 'an issue in another repository is left out');
+    assert.equal(of(130).change?.id, '130');
+    assert.deepEqual([of(124).change?.id, of(124).how, of(124).change?.commits], ['124', 'squash', 2]);
+    assert.equal(of(127).change, undefined, 'closed without merging: no page');
+    assert.deepEqual([of(124).issues[0].number, of(127).issues], [119, []]);
+    assert.ok(pulls.every((p, k) => k === 0 || pulls[k - 1].updatedAt >= p.updatedAt), 'most recently updated first');
+    // Without GitHub, or in local mode, there is no tab.
+    assert.equal((buildData(input(f.dir, 'team')).get('index.json') as C.Index).pulls, undefined);
   } finally { await stub.close(); }
 });
 
