@@ -32,7 +32,13 @@ export interface PullDetail {
   /** Its head branch's name, and whether that branch is in a fork. */
   branch: string; fork: boolean;
   mergedAt?: string;
+  /** When it last changed, and when it was closed (merged or not). */
+  updatedAt?: string;
+  closedAt?: string;
 }
+
+/** An issue a pull request is linked to: "Closes #119" in it, or linked by hand on GitHub. */
+export interface IssueRef { number: number; title: string; state: 'open' | 'closed' }
 
 /** Who made one of a pull request's commits on GitHub: the username, and the email git has for
  * it (used only to put a username on the same person's other commits, never shown). */
@@ -49,14 +55,23 @@ export interface GitHubApi {
   pull(number: number): Promise<PullDetail>;
   /** The open pull requests, newest first (at most 300). */
   openPulls(): Promise<PullDetail[]>;
+  /** Pull requests closed (merged or not) since this time, most recently updated first (at most 300). */
+  closedPulls(since: string): Promise<PullDetail[]>;
+  /** The issues each pull request is linked to, in this repository (GitHub's GraphQL API, the only one
+   * that knows them). Needs a token that may read pull requests and issues. */
+  linkedIssues(numbers: number[]): Promise<Map<number, IssueRef[]>>;
 }
 
 function detail(pull: any, repository: string): PullDetail {
   const headRepo = pull.head?.repo?.full_name;
   return { number: Number(pull.number), title: String(pull.title ?? ''), state: pull.merged_at ? 'merged' : pull.state === 'open' ? 'open' : 'closed',
     author: String(pull.user?.login ?? ''), branch: String(pull.head?.ref ?? ''), fork: !!headRepo && headRepo !== repository,
-    ...(pull.merged_at ? { mergedAt: String(pull.merged_at) } : {}) };
+    ...(pull.merged_at ? { mergedAt: String(pull.merged_at) } : {}), ...(pull.updated_at ? { updatedAt: String(pull.updated_at) } : {}),
+    ...(pull.closed_at ? { closedAt: String(pull.closed_at) } : {}) };
 }
+
+/** GitHub's GraphQL address beside a REST one: api.github.com/graphql, or Enterprise's /api/graphql for /api/v3. */
+export const graphqlUrl = (rest: string) => /\/api\/v3$/.test(rest) ? rest.replace(/\/api\/v3$/, '/api/graphql') : `${rest}/graphql`;
 
 /** owner/name from a GitHub remote URL (https, ssh, or git@host:owner/name). */
 export function repositoryFromUrl(url: string): string | undefined {
@@ -112,6 +127,38 @@ export function githubApi(cwd: string, remote: string, env: NodeJS.ProcessEnv = 
         const pulls = await get(`/pulls?state=open&per_page=100&page=${page}`) as any[];
         found.push(...pulls.map(pull => detail(pull, repository)));
         if (pulls.length < 100) break;
+      }
+      return found;
+    },
+    async closedPulls(since) {
+      const found: PullDetail[] = [];
+      for (let page = 1; page <= 3; page++) {
+        const pulls = await get(`/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=${page}`) as any[];
+        const recent = pulls.filter(pull => String(pull.updated_at ?? '') >= since);
+        found.push(...recent.map(pull => detail(pull, repository)).filter(pull => (pull.closedAt ?? '') >= since));
+        // Most recently updated first: once one is older, the rest are too.
+        if (pulls.length < 100 || recent.length < pulls.length) break;
+      }
+      return found;
+    },
+    async linkedIssues(numbers) {
+      const found = new Map<number, IssueRef[]>();
+      const [owner, name] = repository.split('/');
+      // One question for up to 50 pull requests, each under its own alias.
+      for (let start = 0; start < numbers.length; start += 50) {
+        const some = numbers.slice(start, start + 50);
+        const query = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${some.map(n =>
+          `p${n}: pullRequest(number: ${n}) { closingIssuesReferences(first: 20) { nodes { number title state repository { nameWithOwner } } } }`).join(' ')} } }`;
+        const response = await fetch(graphqlUrl(base), { method: 'POST', body: JSON.stringify({ query, variables: { owner, name } }),
+          headers: { accept: 'application/json', 'content-type': 'application/json', 'user-agent': 'wisdom-relink', ...(token ? { authorization: `Bearer ${token}` } : {}) } });
+        if (!response.ok) throw new Error(`GitHub answered ${response.status} for linked issues${response.status === 401 || response.status === 403 ? ' (is GITHUB_TOKEN set, with issues: read?)' : ''}`);
+        const body = await response.json() as { data?: { repository?: Record<string, { closingIssuesReferences?: { nodes?: any[] } } | null> }; errors?: { message: string }[] };
+        if (!body.data?.repository) throw new Error(`GitHub did not answer for linked issues: ${body.errors?.map(e => e.message).join('; ') || 'no data'}`);
+        for (const n of some) {
+          const nodes = body.data.repository[`p${n}`]?.closingIssuesReferences?.nodes ?? [];
+          found.set(n, nodes.filter(issue => !issue.repository?.nameWithOwner || issue.repository.nameWithOwner.toLowerCase() === repository.toLowerCase())
+            .map(issue => ({ number: Number(issue.number), title: String(issue.title ?? ''), state: issue.state === 'OPEN' ? 'open' : 'closed' })));
+        }
       }
       return found;
     },

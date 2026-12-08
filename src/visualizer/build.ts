@@ -21,7 +21,7 @@ import { problemSummary } from '../team/plain.js';
 import { CONTRACT_VERSION, sessionPath } from './contract.js';
 import type * as C from './contract.js';
 import type { TurnItem } from '../read/conversation.js';
-import type { GitHubFacts } from './github.js';
+import { PULL_DAYS, type GitHubFacts } from './github.js';
 
 // ---------- inputs ----------
 
@@ -415,9 +415,22 @@ export function buildData(input: BuildInput): Map<string, unknown> {
   pages.forEach((page, k) => { if (k + 1 < pages.length) page.next = `main/${k + 2}.json`; });
   if (earlier.length) pages[pages.length - 1].earlier = { commits: earlier.length, oldest: earlier[earlier.length - 1].sha, newest: earlier[0].sha };
 
+  // ----- pull requests: open, and closed in the last PULL_DAYS days (team mode, policy 5.40) -----
+  let pulls: C.PullSummary[] | undefined;
+  if (input.mode === 'team' && github) {
+    pulls = [...github.open, ...github.closed].map(pull => {
+      const change = changes.get(String(pull.number));
+      return { number: pull.number, title: pull.title, state: pull.state, author: pull.author, branch: pull.branch, fork: pull.fork,
+        updatedAt: pull.updatedAt ?? pull.closedAt ?? pull.mergedAt ?? '', ...(pull.closedAt ? { closedAt: pull.closedAt } : {}),
+        issues: github.issues.get(pull.number) ?? [], ...(change?.landed ? { how: change.landed.how } : {}),
+        ...(change ? { change: { id: change.id, commits: change.commits.length, sessions: change.sessions.length, status: change.status, reasons: change.reasons } } : {}) };
+    }).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
   const index: C.Index = { main: input.main.name, since: teamMode ? 'team-mode' : 'recording', changes: pages[0], branches: branchList, branchDays: BRANCH_DAYS,
     people: [...people.values()].sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt)),
-    sessions: [...sessions.values()].sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt)) };
+    sessions: [...sessions.values()].sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt)),
+    ...(pulls ? { pulls, pullDays: PULL_DAYS } : {}) };
   files.set('index.json', index);
   pages.slice(1).forEach((page, k) => files.set(`main/${k + 2}.json`, page));
   for (const change of changes.values()) {

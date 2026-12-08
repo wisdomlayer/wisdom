@@ -6,8 +6,10 @@
  *      public (no sign-in, only on purpose). A company needs Vercel Pro (5.27).
  *   2. Vercel: logged in, the project created or linked, its production address confirmed by
  *      finding a one-time marker there (a placeholder page, never over a running dashboard).
- *   3. The GitHub App the sign-in uses, made from a manifest (live test 2): Metadata read, no
- *      webhook, its callback the confirmed address. Installed on this repository only, which
+ *   3. The GitHub App the sign-in uses, made from a manifest (live test 2): read-only Metadata,
+ *      and Pull requests, Checks, Commit statuses and Issues for the Pull requests tab (policy
+ *      5.40), no webhook, its callback the confirmed address. One kept from before the tab is
+ *      walked through adding them. Installed on this repository only, which
  *      is asked of GitHub as the app while its private key is in memory; the key is then dropped.
  *   4. Its client ID and secret, and a new cookie key, as the Vercel project's environment.
  *   5. The CI's Vercel token, as the repository's secret WISDOM_VERCEL_TOKEN: `gh secret set`
@@ -54,6 +56,10 @@ export interface DeployIO {
   /** GitHub's web and API addresses (tests point them at a stand-in). */
   web: string; api: string;
 }
+
+/** What the sign-in app may read, as the reader: who they are and whether they may read the
+ * repository (Metadata), and the Pull requests tab's live list (policy 5.40). Nothing it can write. */
+export const APP_PERMISSIONS = { metadata: 'read', pull_requests: 'read', checks: 'read', statuses: 'read', issues: 'read' } as const;
 
 export interface DeployState { url?: string; vercelProject?: string; githubApp?: string; public?: boolean }
 
@@ -205,17 +211,25 @@ export async function deployCommits(cwd: string, io: DeployIO, options: { public
     io.say(`The dashboard's address: ${url}`);
 
     // ----- 3. the GitHub App -----
+    let organization = false;
+    try { const answer = await io.fetch(`${io.api}/users/${owner}`, { headers: { 'User-Agent': 'wisdom-commits' } }); organization = answer.ok && (await answer.json()).type === 'Organization'; } catch { /* a person */ }
     let app: { id: number; slug: string; client_id: string; client_secret: string; pem: string } | undefined;
     if (!open) {
       const keep = earlier.githubApp && earlier.url === url ? await io.yes(`Keep the sign-in app ${earlier.githubApp} made before (no to make a new one)?`) : false;
-      if (!keep) {
-        let organization = false;
-        try { const answer = await io.fetch(`${io.api}/users/${owner}`, { headers: { 'User-Agent': 'wisdom-commits' } }); organization = answer.ok && (await answer.json()).type === 'Organization'; } catch { /* a person */ }
+      if (keep) {
+        // Made before the Pull requests tab, it may read only Metadata. GitHub has no way to add
+        // permissions but its settings page, and the owner approves them on the installation.
+        const settings = organization ? `${io.web}/organizations/${owner}/settings` : `${io.web}/settings`;
+        io.say(`For the Pull requests tab to show checks and issues live, ${earlier.githubApp} needs read access to Pull requests, Checks, Commit statuses and Issues.`
+          + ` If it does not have it yet: under "Repository permissions" set each to "Read-only", then "Save changes":\n  ${settings}/apps/${earlier.githubApp}/permissions`
+          + `\n  Then ${organization ? `an owner of ${owner}` : 'you'} approve${organization ? 's' : ''} the new permissions: ${settings}/installations`
+          + '\n  Until then the tab shows what the last build saw, and says why.');
+      } else {
         app = await createApp(io, {
           name: `wisdom-${name}`.slice(0, 26) + '-' + randomBytes(3).toString('hex'),
           url, description: `Sign-in for the Wisdom Commits dashboard of ${repository}.`,
           hook_attributes: { url, active: false }, callback_urls: [`${url}/auth/callback`],
-          public: false, request_oauth_on_install: false, default_permissions: { metadata: 'read' }, default_events: [],
+          public: false, request_oauth_on_install: false, default_permissions: APP_PERMISSIONS, default_events: [],
         }, { login: owner, organization });
         io.say(`Sign-in app created: ${app.slug}. Install it on ${repository} only (choose "Only select repositories").`);
         // Installed? Asked as the app, while its key is here; then the key is forgotten.

@@ -81,7 +81,7 @@ npm publish
 
 A team's CI takes two things from here, so both must be out before a team can use a change to them:
 
-- **The reusable workflow**, [.github/workflows/wisdom.yml](../.github/workflows/wisdom.yml), at the tag `v1`, which every team's file names (`…/wisdom.yml@v1`). `v1` is a moving tag: after a release that changes the workflow compatibly, move it (`git tag -f v1 <commit>`, `git push -f origin v1`). A change a team's file must follow is `v2`, and `wisdom commits deploy` then writes `@v2`.
+- **The reusable workflow**, [.github/workflows/wisdom.yml](../.github/workflows/wisdom.yml), at the tag `v2`, which every team's file names (`…/wisdom.yml@v2`). `v2` is a moving tag: after a release that changes the workflow compatibly, move it (`git tag -f v2 <commit>`, `git push -f origin v2`). A change a team's file must follow is `v3`, and `wisdom commits deploy` then writes `@v3`. `v2` began with the Pull requests tab, whose build job asks for `issues: read`, which files written for `v1` do not grant; `v1` stays where it was, for them (never move it to a commit whose jobs ask for more than those files grant).
 - **The package**, which the workflow installs from npm (`wisdom-version`, `latest` by default).
 
 The first release that carries the team's dashboard also needs its end-to-end run, which no test can make: on a scratch repository, `wisdom commits deploy`, push the CI file, watch the first build deploy, then sign in as someone who can read the repository and as someone who can't. Each part was checked live on its own before (pushes of Wisdom's refs start no workflow, a GitHub App made from a manifest, Vercel keeping the data inside the function); see [live testing](live-testing.md).

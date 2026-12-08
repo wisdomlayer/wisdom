@@ -407,6 +407,36 @@ same app as [`wisdom view commits`](usage.md#commits-on-this-machine) on your ma
 the team's remote holds instead, so every status is one the remote can prove: Wisdom checks
 each step against its session and each guide again, on every build.
 
+Sessions and their turns open in the panel on the right. Drag its left edge to make it wider or
+narrower, or press **Expand** to give it most of the screen for reading turns and their output
+(**Restore** brings it back; a double-click on the edge resets it). The width is remembered in
+your browser.
+
+**Pull requests** lists the open ones and those closed in the last 30 days, most recently
+updated first, each with its checks and the issues it is linked to ("Closes #119", or linked by
+hand on GitHub). The list, the checks and the issues are read live from GitHub; each pull
+request's commits, records and sessions come from the build. So a pull request opened a minute
+ago is there with its checks running, and says its records come with the next build. One with a
+page here (open, with its branch in this repository, or merged into main) opens to it, and its
+page shows the same checks and issues; one without (closed without merging, from a fork, or
+newer than the build) shows what GitHub says about it in the panel. Click an issue to see every
+pull request linked to it.
+
+- **Behind the sign-in**, the dashboard asks GitHub as you, every 30 seconds while the tab or an
+  open pull request's page is showing. Your token never reaches the page: the sign-in function
+  asks for you, and sees only what GitHub shows you.
+- **A public dashboard** has no sign-in, so your browser asks GitHub itself, without a token,
+  when the tab first opens and when you press **Refresh**, never on a timer: GitHub allows 60
+  such requests an hour, and reading checks takes two per pull request, so only the 8 most
+  recently updated open ones get them. Linked issues are the build's there: GitHub shows them
+  only to a signed-in reader.
+- **When GitHub can't be asked** (the sign-in app may not read pull requests yet, the hourly
+  limit is used up, GitHub is down), the tab shows what the build saw and says why.
+
+The build reads the linked issues too, through GitHub's GraphQL API, so its job needs
+`issues: read`; without it the build lists pull requests without issues, and its log says why.
+Only the team's dashboard has the tab: `wisdom view commits` asks GitHub nothing.
+
 ### Setting it up
 
 An admin runs, once, in a checkout of the team-mode repository:
@@ -425,8 +455,12 @@ It asks before each step that writes anywhere, and can be run again to fix the s
    everyone else signs in with GitHub. Deploy logs in to Vercel, creates the project, and
    confirms its address with a placeholder page.
 3. **The sign-in app.** A GitHub App, created from the terminal: you press "Create GitHub App"
-   on GitHub, then install it on this repository only. It asks for **Metadata: read**, nothing
-   else, and has no webhook. Its private key is used once, to check the installation, and never
+   on GitHub, then install it on this repository only. It asks only to read: **Metadata** (who
+   you are, whether you can read the repository), and **Pull requests, Checks, Commit statuses
+   and Issues** for the Pull requests tab. It can change nothing, and has no webhook. An app made
+   before the tab has Metadata only: deploy, run again and keeping it, says where to add the
+   four, and the repository's owner then approves them on the installation; until then the tab
+   shows what the build saw. Its private key is used once, to check the installation, and never
    stored. Its client ID and secret, and a new key for the sign-in cookies, go into the Vercel
    project's environment.
 4. **The CI token.** CI deploys with a Vercel token you create on Vercel's token page. It goes
@@ -441,7 +475,8 @@ It asks before each step that writes anywhere, and can be run again to fix the s
 ### Who sees what
 
 - **Signing in** asks GitHub who you are and whether you can read the repository. Only a yes
-  opens the data. Your GitHub token stays in your own browser, in a cookie encrypted with a key
+  opens the data. The Pull requests tab then asks GitHub, as you, how the pull requests, their
+  checks and issues stand: read only, and only what GitHub would show you. Your GitHub token stays in your own browser, in a cookie encrypted with a key
   only the dashboard holds.
 - **Losing access** on GitHub locks you out within 10 minutes: the dashboard asks GitHub again
   that often. A sign-in lasts at most 8 hours. When GitHub can't be asked, the dashboard shows
@@ -485,7 +520,7 @@ and builds the dashboard:
 ```yaml
 jobs:
   wisdom:
-    uses: wisdomlayer/wisdom/.github/workflows/wisdom.yml@v1
+    uses: wisdomlayer/wisdom/.github/workflows/wisdom.yml@v2
     with:
       main: "main"
       wisdom-version: "0.7.0"
@@ -495,6 +530,12 @@ jobs:
     secrets:
       VERCEL_TOKEN: ${{ secrets.WISDOM_VERCEL_TOKEN }}
 ```
+
+Its `permissions` grant what the called jobs ask for, and no more: GitHub refuses to start a
+called job that asks for more than its caller grants. A file written before the Pull requests
+tab names `@v1` and lacks `issues: read`; it keeps working as it is, without the tab. To get the
+tab, run `wisdom commits deploy` again, or change `@v1` to `@v2` and add `issues: read` under
+`permissions` yourself.
 
 `wisdom-version` is the Wisdom that wrote the file. Without it the workflow installs npm's
 `latest`, which may be an older Wisdom without these jobs; move it when the team updates.

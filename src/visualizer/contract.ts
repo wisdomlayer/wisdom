@@ -142,7 +142,62 @@ export interface Index {
   branchDays: number;
   people: PersonSummary[];
   sessions: SessionSummary[];
+  /** Team mode, when GitHub could be asked: the open pull requests and those closed in the last
+   * `pullDays` days, most recently updated first (the Pull requests tab, policy 5.40). Absent in
+   * local mode and when GitHub could not be asked; the tab is then not shown. */
+  pulls?: PullSummary[];
+  pullDays?: number;
 }
+
+/** An issue a pull request is linked to: "Closes #119" in it, or linked by hand on GitHub. */
+export interface IssueRef { number: number; title: string; state: 'open' | 'closed' }
+
+/** A pull request as GitHub listed it at build time, with its page here when the build has one. */
+export interface PullSummary {
+  number: number;
+  title: string;
+  state: 'open' | 'merged' | 'closed';
+  /** The GitHub username that opened it. */
+  author: string;
+  branch: string;
+  /** Its branch is in a fork: its commits are not in this repository's branches. */
+  fork: boolean;
+  updatedAt: string;
+  closedAt?: string;
+  issues: IssueRef[];
+  /** How a merged one landed on main, when main's line shows it. */
+  how?: LandHow;
+  /** Its change page and what is on it: an open pull request whose branch is active here, or a merged one main's line names. */
+  change?: { id: string; commits: number; sessions: number } & Verdict;
+}
+
+// ---------- live from GitHub (not a build file) ----------
+
+/** One check on a pull request's newest commit, in GitHub's words (upper case): a check run's
+ * `status` and `conclusion`, or a commit status's `state` as both (`PENDING` while it runs). */
+export interface LiveCheck { name: string; status: string; conclusion?: string }
+
+/** A pull request as GitHub says it is now (policy 5.40). `issues` is absent when the asking
+ * could not read them (anonymously): the build's stand. */
+export interface LivePull {
+  number: number;
+  title: string;
+  state: 'open' | 'merged' | 'closed';
+  draft?: boolean;
+  author: string;
+  branch: string;
+  fork: boolean;
+  updatedAt: string;
+  closedAt?: string;
+  issues?: IssueRef[];
+  /** The newest commit's checks; absent when they were not read (anonymously, past the first few). */
+  checks?: LiveCheck[];
+}
+
+/** The gate's `/live/pulls`, or what the browser read itself on a public page. */
+export type LiveAnswer =
+  | { readAt: string; source: 'viewer' | 'anonymous'; days: number; pulls: LivePull[] }
+  | { unavailable: 'permissions' | 'limit' | 'not-found' | 'unreachable'; resetAt?: string };
 
 /** One page of main's first-parent line, newest first. */
 export interface MainPage {

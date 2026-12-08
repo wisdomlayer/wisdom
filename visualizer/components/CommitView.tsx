@@ -30,7 +30,7 @@ export function CommitView({ sha, via, index, manifest, onSelect }: { sha: strin
   const standIn = change?.landed?.onMain.find(m => m.sha === commit.sha);
   const prev = at > 0 ? change!.commits[at - 1] : undefined, next = change && at >= 0 ? change.commits[at + 1] : undefined;
   const changeName = change ? (change.pr ? `#${change.pr} ${change.title}` : change.title) : '';
-  const up = change?.state === 'open' ? { label: 'Active branches', open: () => go({ view: 'branches' }) } : { label: index.main, open: () => go({ view: 'main' }) };
+  const up = change?.state === 'open' ? (change.pr && index.pulls ? { label: 'Pull requests', open: () => go({ view: 'pulls' }) } : { label: 'Active branches', open: () => go({ view: 'branches' }) }) : { label: index.main, open: () => go({ view: 'main' }) };
 
   const kicker = change && at >= 0 ? `Commit ${at + 1} of ${change.commits.length} in ${change.pr ? `#${change.pr}` : change.branch || 'this change'}`
     : standIn ? `On ${index.main}, from ${change?.pr ? `#${change.pr}` : 'a change'} · ${HOW[change!.landed!.how]}`

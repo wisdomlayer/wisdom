@@ -5,13 +5,13 @@ import { useEffect, useState } from 'react';
 /** Where the reader is, in the page's hash: plain files on any host serve one page, and a link
  * to a change or a commit is still a link (#/change/124, #/commit/<sha>). */
 export type Route =
-  | { view: 'main' } | { view: 'branches' } | { view: 'people' } | { view: 'sessions' }
+  | { view: 'main' } | { view: 'pulls' } | { view: 'branches' } | { view: 'people' } | { view: 'sessions' }
   | { view: 'change'; id: string }
   | { view: 'commit'; sha: string; change?: string };
 
 export function parse(hash: string): Route {
   const [kind, a, b] = hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
-  if (kind === 'branches' || kind === 'people' || kind === 'sessions') return { view: kind };
+  if (kind === 'pulls' || kind === 'branches' || kind === 'people' || kind === 'sessions') return { view: kind };
   if (kind === 'change' && a) return { view: 'change', id: a };
   if (kind === 'commit' && a) return { view: 'commit', sha: a, ...(b ? { change: b } : {}) };
   return { view: 'main' };

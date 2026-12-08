@@ -3,7 +3,7 @@
 #
 #   jobs:
 #     wisdom:
-#       uses: wisdomlayer/wisdom/.github/workflows/wisdom.yml@v1
+#       uses: wisdomlayer/wisdom/.github/workflows/wisdom.yml@v2
 #
 #   check    on a pull request: every agent commit has its guide and its sessions are pushed,
 #            reported as a check run whose Details open the pull request on the dashboard
@@ -96,6 +96,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read    # pull request titles, states and usernames
+      issues: read           # the issues each pull request is linked to (the Pull requests tab)
     # One build at a time per repository; a newer one replaces one still running (the newest wins).
     concurrency:
       group: wisdom-commits-${{ github.repository }}

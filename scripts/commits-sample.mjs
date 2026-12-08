@@ -24,6 +24,20 @@ const turns = id => requests.map((request, k) => {
   ] };
 });
 const evidence = { ...base.evidence, turns: id => id === 'sX' ? [] : turns(id), version: () => 'sample-1' };
-const build = { ...base, evidence, repository: 'acme/app' };
+// What GitHub would say in team mode, so the Pull requests tab has rows: the fixture's pull
+// requests, one closed without merging, and two the build has no page for (newer, and a fork's).
+const ago = days => new Date(Date.now() - days * 86_400_000).toISOString();
+const pr = (number, title, author, branch, state, days, extra = {}) => ({ number, title, author, branch, state, fork: false,
+  updatedAt: ago(days), ...(state === 'open' ? {} : { closedAt: ago(days) }), ...(state === 'merged' ? { mergedAt: ago(days) } : {}), ...extra });
+const open = [pr(130, 'Exponential backoff for retries', 'leepark', 'feat/x', 'open', 0.02), pr(133, 'Rate-limit the login route', 'sokafor', 'feat/rate-limit', 'open', 0.01),
+  pr(131, 'Fix a typo in the README', 'outside-dev', 'patch-1', 'open', 3, { fork: true })];
+const closed = [pr(124, 'Healthcheck endpoint', 'leepark', 'feat/healthz', 'merged', 2), pr(127, 'Try a new logger', 'sokafor', 'try/logger', 'closed', 5),
+  pr(121, 'Bump express to 5.1', 'mayachen', 'chore/express-5', 'merged', 9)];
+const issue = (number, title, state = 'open') => ({ number, title, state });
+const github = mode === 'team' ? { pulls: new Map([...open, ...closed].map(p => [p.number, p])), open, closed,
+  issues: new Map([[130, [issue(119, 'Retries hammer the API')]], [133, [issue(119, 'Retries hammer the API'), issue(128, 'Brute force on /login')]],
+    [124, [issue(110, 'Health endpoint for the load balancer', 'closed')]], [127, []], [121, []], [131, []]]),
+  loginBySha: new Map(), loginByEmail: new Map(), warnings: [] } : undefined;
+const build = { ...base, evidence, repository: 'acme/app', ...(github ? { github } : {}) };
 const { manifest } = writeData(new URL('../visualizer/public/data', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'), build, buildData(build));
 console.log(`Sample data (${mode} mode): ${Object.keys(manifest.files).length} files in visualizer/public/data`);
