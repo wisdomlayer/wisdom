@@ -126,15 +126,13 @@ async function projectSessions(connection: Connection): Promise<HandoffSession[]
   return [...views.flatMap(view => view.sessions), ...shared.sessions];
 }
 
-/** A recorded session by its ID or a unique start of it, 8 characters or more: the same names
- * glance and open take. Two sessions starting the same way are refused, never guessed between.
- * This project's own recording comes first in `sessions`, so it wins over a shared copy of it. */
-function named(sessions: HandoffSession[], ref: string): HandoffSession | undefined {
-  const exact = sessions.find(session => session.captureId === ref);
-  if (exact || ref.length < 8) return exact;
-  const ids = [...new Set(sessions.filter(session => session.captureId.startsWith(ref)).map(session => session.captureId))];
-  if (ids.length > 1) throw new Error(`"${ref}" matches ${ids.length} sessions; use more of the ID. glance lists them.`);
-  return ids.length ? sessions.find(session => session.captureId === ids[0]) : undefined;
+/** A recorded session by its ID or a unique start of it, 8 characters or more: the daemon names
+ * it as glance does, across this project's sessions and the copies here, and refuses a start that
+ * fits several sessions with the list. This project's own recording comes first in `sessions`, so
+ * it wins over a shared copy of it. */
+async function named(connection: Connection, sessions: HandoffSession[], ref: string): Promise<HandoffSession | undefined> {
+  const { captureId } = await call(connection, '/resolve', { name: ref });
+  return captureId ? sessions.find(session => session.captureId === captureId) : undefined;
 }
 
 /** Work out what to start. `target` is a harness command (a new session, in `project`) or a
@@ -145,7 +143,7 @@ export async function planHandoff(connection: Connection, target: string, from: 
   const sessions = await projectSessions(connection);
   const chosen = settingsOrDefaults(project).handoff ?? {};
   const harness = harnessByCommand[target];
-  const existing = harness ? undefined : named(sessions, target);
+  const existing = harness ? undefined : await named(connection, sessions, target);
   if (!harness && !existing) {
     throw new Error(`${target} is neither a harness (claude, codex, pi) nor a recorded session (its ID, or its first 8 characters or more). glance lists sessions.`);
   }
@@ -153,7 +151,7 @@ export async function planHandoff(connection: Connection, target: string, from: 
   const { background, resume, readsAllowed = [] } = adapter(existing?.harness ?? harness);
   if (emit && !background) throw new Error(`${existing ? `Session ${existing.captureId} is a Pi session; Pi` : 'Pi'} cannot be asked in the background: it reads a recording only through its shell, which could also change files. Ask claude or codex, or open it with wisdom handoff.`);
   // This project's own sessions are listed before shared copies, so its own recording wins.
-  const source = from ? named(sessions, from) : chooseSource(sessions, existing ?? { harness }, self);
+  const source = from ? await named(connection, sessions, from) : chooseSource(sessions, existing ?? { harness }, self);
   if (!source) throw new Error(from ? `No recorded session matches ${from}: give its ID, or its first 8 characters or more. glance lists them.`
     : 'There is no other recorded session to hand off from.');
   if (source.captureId === existing?.captureId) throw new Error('A session cannot continue itself.');

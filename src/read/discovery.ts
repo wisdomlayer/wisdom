@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { SessionStore, SharedInfo, SharedSession } from '../storage/store.js';
+import type { CopyNote, SessionStore, SharedInfo, SharedSession } from '../storage/store.js';
 import { ledgerSchema, type LedgerRecord, type LedgerRequest, type Manifest } from '../core/schema.js';
 import { EvidenceReader, evidenceVersion } from '../storage/evidence.js';
 import { betterResult, conversation, type Change, type Subagent, type TurnItem } from './conversation.js';
+import { nameOne } from './names.js';
 import { SearchIndex, type KeptTurn, type SearchHit, type SearchQuery, type SearchSession, type SearchTurn } from './search.js';
 import { adapter, sessionPlace } from '../harnesses/index.js';
 import { agentWork, explainsAll, projectOf, readCommit, toRecord, windowStart, windowTurns, workFor, type CommitInfo, type CommitRecord, type RecordStep, type Target } from '../team/commits.js';
@@ -23,11 +24,13 @@ const WRAP = 2_000;
 const INDENT = '    ';
 
 type Tool = Extract<TurnItem, { kind: 'tool' }>;
-type Context = { captures: SessionStore; version: number; manifest: Manifest; reader: EvidenceReader };
+type Context = { captures: SessionStore; version: number; manifest: Manifest; reader: EvidenceReader; copy?: CopyNote };
 
-/** `shared` lists sessions imported from share files, for the plain session list only. */
+/** `shared` lists sessions imported from share files, for the plain session list only. `copy`:
+ * which of a session's copies this store is, when there are several (policy 5.39). */
 export function ledger(captures: SessionStore, input: unknown, shared: SharedSession[] = [],
-  stores: (id: string) => SessionStore | undefined = id => captures.database.manifests().some(m => m.captureId === id) ? captures : undefined): string {
+  stores: (id: string) => SessionStore | undefined = id => captures.database.manifests().some(m => m.captureId === id) ? captures : undefined,
+  copy?: CopyNote): string {
   const parsed = ledgerSchema.safeParse(input);
   if (!parsed.success) throw new Error(`Invalid ledger request. ${parsed.error.issues.map(i => `${i.path.join('.') || 'request'}: ${i.message}`).join('; ')}. `
     + 'Use { glance: true } to list sessions, { capture, glance: true } for one session, or { capture, open: "t1" }.');
@@ -47,7 +50,7 @@ export function ledger(captures: SessionStore, input: unknown, shared: SharedSes
   if (request.glance && !request.capture) return sessions(captures, version, shared, request.from);
   if (!request.capture) throw new Error('open needs capture: an ID from glance, or "latest".');
   const manifest = resolveCapture(captures, request.capture, version);
-  const context: Context = { captures, version, manifest, reader: new EvidenceReader(captures) };
+  const context: Context = { captures, version, manifest, reader: new EvidenceReader(captures), copy };
   return request.glance ? glance(context, request.from) : open(context, request.open!, request.from);
 }
 
@@ -61,12 +64,9 @@ export function resolveCapture(captures: SessionStore, ref: string, version: num
     const candidates = manifests.filter(m => prompted.has(m.captureId));
     return (candidates.length ? candidates : manifests).reduce((a, b) => b.startedAt > a.startedAt ? b : a);
   }
-  const exact = manifests.find(m => m.captureId === ref);
-  if (exact) return exact;
-  const matches = ref.length >= 8 ? manifests.filter(m => m.captureId.startsWith(ref)) : [];
-  if (matches.length === 1) return matches[0];
-  throw new Error(matches.length > 1 ? `"${ref}" matches ${matches.length} sessions; use more of the ID.`
-    : `No session matches "${ref}". Glance without capture to list sessions.`);
+  const named = nameOne(ref, manifests);
+  if (named) return named;
+  throw new Error(`No session matches "${ref}". Glance without capture to list sessions.`);
 }
 
 // ---------- response assembly ----------
@@ -270,13 +270,19 @@ function sessions(captures: SessionStore, version: number, shared: SharedSession
   for (const m of manifests) {
     lines.push(`${m.captureId}  ${m.harness}  ${m.status}  ${minute(m.startedAt)}  ${plural(counts.get(m.captureId) ?? 0, 'turn')}  ${m.workspaceRoot}`);
   }
-  // Shared copies have versions of their own, so this list's version does not cover them.
-  if (shared.length) {
-    lines.push(...(manifests.length ? [''] : []), `shared with you · ${number(shared.length)}, read-only`, '');
-    for (const s of [...shared].sort((a, b) => b.startedAt.localeCompare(a.startedAt))) {
+  // Shared copies have versions of their own, so this list's version does not cover them. A
+  // teammate's session that only a team fetch brought belongs to its commits: counted, not listed.
+  const own = new Set(manifests.map(m => m.captureId));
+  const listed = shared.filter(s => !s.fetched && !own.has(s.captureId));
+  const fetched = shared.filter(s => s.fetched && !own.has(s.captureId)).length;
+  if (listed.length) {
+    lines.push(...(manifests.length ? [''] : []), `shared with you · ${number(listed.length)}, read-only`, '');
+    for (const s of [...listed].sort((a, b) => b.startedAt.localeCompare(a.startedAt))) {
       lines.push(`${s.captureId}  ${s.harness}  ${minute(s.startedAt)}  ${plural(s.turns, 'turn')}  from ${s.project}, shared ${minute(s.sharedAt)}`);
     }
   }
+  if (fetched) lines.push(...(manifests.length || listed.length ? [''] : []),
+    `fetched for commits · ${number(fetched)} ${fetched === 1 ? "teammate's session" : "teammates' sessions"}, not listed: read them through their commits (wisdom glance --commit <commit>, or wisdom view commits), or glance one by its ID`);
   lines.push('', 'To read one, glance its ID or its first 8 characters.');
   return respond(lines, from, { glance: true, at: version });
 }
@@ -301,7 +307,7 @@ function glance(context: Context, from?: number): string {
     // Connected, the agent's own resume records (the project's hooks load). A session from an
     // earlier version's separate login loads its hooks only from that home, which handoff sets.
     // A shared copy is someone else's recording: it can be read, not resumed.
-    ...(shared ? sharedLines(shared) : [!manifest.source || sessionPlace(context.captures.dataDir, manifest.harness, manifest.source) === 'project'
+    ...(shared ? [...sharedLines(shared), ...context.copy?.lines ?? []] : [!manifest.source || sessionPlace(context.captures.dataDir, manifest.harness, manifest.source) === 'project'
       ? `resume with: ${adapter(manifest.harness).resume(manifest.captureId).join(' ')} (in ${manifest.workspaceRoot})`
       : `continue with: wisdom handoff ${manifest.captureId} (it ran in Wisdom's separate login)`]),
     `workspace ${manifest.workspaceRoot}`,
@@ -358,7 +364,7 @@ function glance(context: Context, from?: number): string {
       unplaced.length ? `subagents ${unplaced.map(a => `a${agents.indexOf(a) + 1}`).join(', ')}` : ''].filter(Boolean).join(' · ')} · open "outside"`);
   }
   if (!turns.length && !outsideWork && !unplaced.length) lines.push('', 'No turns recorded yet.');
-  return respond(lines, from, { capture: manifest.captureId, glance: true, at: version });
+  return respond(lines, from, { capture: context.copy?.as ?? manifest.captureId, glance: true, at: version });
 }
 
 // ---------- search ----------
@@ -870,7 +876,7 @@ export function renderRecord(record: CommitRecord, version: number | undefined, 
 function open(context: Context, position: string, from?: number): string {
   const match = /^(?:(t|a)(\d+)(?:\/c(\d+))?|(outside))$/.exec(position);
   if (!match) throw new Error(`"${position}" is not a position. Use t3 (a turn), t3/c2 (a tool call), a1 (a subagent), a1/c2, or outside.`);
-  const next = { capture: context.manifest.captureId, open: position, at: context.version };
+  const next = { capture: context.copy?.as ?? context.manifest.captureId, open: position, at: context.version };
   if (match[4]) return respond(renderOutside(context), from, next);
   const s = shape(context);
   const index = Number(match[2]) - 1;

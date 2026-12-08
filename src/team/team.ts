@@ -13,7 +13,7 @@ import { addedTo, carriedRecords, followLinks, linkWords, loadLinks, readLink } 
 import { writeJson } from '../storage/ledger.js';
 import { redactSecrets, scanSecrets } from '../share/secrets.js';
 import type { SessionStore } from '../storage/store.js';
-import type { SharedLibrary } from '../share/shared.js';
+import { teamImportsFile, type SharedLibrary } from '../share/shared.js';
 
 /** Team mode: sessions and commit records travel through the team's own git remote as hidden
  * refs, never a branch and never to Wisdom. Sessions go first, then the records that point to
@@ -429,7 +429,7 @@ export function push(captures: SessionStore, dataDir: string, remoteName?: strin
 }
 
 interface Imports { [key: string]: { commit: string; shareId: string } }
-const importsFile = (dataDir: string) => path.join(dataDir, 'team-imports.json');
+const importsFile = teamImportsFile;
 
 /** `wisdom team fetch`: only what this clone's own branches reach (policy 5.22): their commits'
  * records and links, the records those links lead to, and the teammates' sessions those records
@@ -480,7 +480,7 @@ export function fetchTeam(captures: SessionStore, library: SharedLibrary, dataDi
   for (const key of deleted) {
     // A copy whose folder could not be deleted yet stays on the library's pending list, which
     // finishes it at the next fetch or daemon start; it is not counted as removed until then.
-    if (imports[key]) { if (library.remove(imports[key].shareId)) removed.push(key); delete imports[key]; }
+    if (imports[key]) { if (library.remove(imports[key].shareId, { forget: true })) removed.push(key); delete imports[key]; }
     deleteRef(project, `${FETCHED}${key}`);
     if (key.startsWith(`${me}/`)) deleteRef(project, sessionRef(key));
   }

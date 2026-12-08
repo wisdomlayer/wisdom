@@ -95,6 +95,7 @@ Read a session
 Share a session
   wisdom share <session>...       A file for a teammate who has Wisdom, after a check for secrets
   wisdom import <file>            Read a teammate's shared file here, read-only
+                                  --remove <session>[~N]: take out the copies you imported
   wisdom export <session>         Markdown for anyone, no Wisdom needed, after a check for secrets
                                   --out FILE: where to save (default: .wisdom/shared-out/;
                                   export: - prints it). --redact, --keep-secrets: replace what
@@ -160,7 +161,7 @@ async function main(): Promise<void> {
       data: { type: 'string' }, port: { type: 'string' }, cwd: { type: 'string' }, 'pi-entry': { type: 'string' },
       help: { type: 'boolean' }, version: { type: 'boolean' }, capture: { type: 'string' }, commit: { type: 'string' }, search: { type: 'string', multiple: true }, file: { type: 'string' }, since: { type: 'string' }, remote: { type: 'string' }, range: { type: 'string' }, from: { type: 'string' }, at: { type: 'string' },
       'claude-bin': { type: 'string' }, 'no-dashboard': { type: 'boolean' }, 'commit-map': { type: 'string' }, out: { type: 'string' }, redact: { type: 'boolean' }, 'keep-secrets': { type: 'boolean' }, json: { type: 'boolean' }, 'codex-bin': { type: 'string' }, 'trust-all-hooks': { type: 'boolean' }, source: { type: 'string' },
-      public: { type: 'boolean' }, main: { type: 'string' }, model: { type: 'boolean' }, ignore: { type: 'string', multiple: true }, local: { type: 'boolean' }, team: { type: 'boolean' }, delete: { type: 'boolean' },
+      public: { type: 'boolean' }, main: { type: 'string' }, model: { type: 'boolean' }, ignore: { type: 'string', multiple: true }, local: { type: 'boolean' }, team: { type: 'boolean' }, delete: { type: 'boolean' }, remove: { type: 'string' },
       // Read only to say they are gone.
       'separate-login': { type: 'boolean' }, emit: { type: 'boolean' },
     } });
@@ -182,7 +183,7 @@ async function main(): Promise<void> {
     daemon: ['cwd', 'port', 'no-dashboard'], view: ['cwd', 'port', 'local', 'team'], commits: ['cwd', 'public', 'main', 'out', 'remote'], doctor: ['cwd', 'json'], mcp: ['cwd', 'port'],
     handoff: ['cwd', 'port', 'source', 'pi-entry', 'claude-bin', 'codex-bin', 'trust-all-hooks'],
     ask: ['cwd', 'port', 'source', 'claude-bin', 'codex-bin', 'trust-all-hooks'],
-    share: ['cwd', 'port', 'out', 'redact', 'keep-secrets'], import: ['cwd', 'port'], export: ['cwd', 'port', 'out', 'redact', 'keep-secrets'],
+    share: ['cwd', 'port', 'out', 'redact', 'keep-secrets'], import: ['cwd', 'port', 'remove'], export: ['cwd', 'port', 'out', 'redact', 'keep-secrets'],
     clone: ['cwd', 'port', 'pi-entry', 'claude-bin', 'codex-bin', 'trust-all-hooks'],
     glance: ['cwd', 'commit', 'search', 'file', 'since', 'from', 'at'], open: ['cwd', 'capture', 'from', 'at'],
     // check: `wisdom team check`'s earlier name, still run by the CI workflow of teams whose
@@ -356,7 +357,7 @@ async function main(): Promise<void> {
   }
   if (command === 'handoff' || command === 'ask') { process.exitCode = await handoff(first, values, [...positionals.slice(2), ...harnessArgs].join(' '), dataDir, port, command === 'ask'); return; }
   if (command === 'share') { process.exitCode = await share(positionals.slice(1), values, dataDir, port); return; }
-  if (command === 'import') { await importShare(first, dataDir, port); return; }
+  if (command === 'import') { await importShare(first, dataDir, port, values.remove); return; }
   if (command === 'export') { process.exitCode = await exportMarkdown(first, values, dataDir, port); return; }
   if (command === 'clone') { process.exitCode = await clone(first, values, dataDir, port); return; }
   if (command === 'mcp') { await serveMcp(await ensureDaemon(dataDir, port)); return; }
@@ -724,16 +725,32 @@ async function exportMarkdown(ref: string | undefined, values: any, dataDir: str
 /** Read a teammate's share file in this project. The daemon builds a read-only copy; this
  * project's own recordings are never touched.
  */
-async function importShare(file: string | undefined, dataDir: string, port?: number): Promise<void> {
-  if (!file) throw new Error('Use: wisdom import FILE');
+async function importShare(file: string | undefined, dataDir: string, port?: number, remove?: string): Promise<void> {
+  if (remove !== undefined) {
+    if (file) throw new Error('Use: wisdom import FILE, or wisdom import --remove SESSION[~N]');
+    const result = await call(await ensureDaemon(dataDir, port), '/import', { remove });
+    const copies = (numbers: number[]) => numbers.map(n => `~${n}`).join(', ');
+    console.log(`Removed ${result.removed.length === 1 ? 'copy' : 'copies'} ${copies(result.removed)} of ${result.captureId}.`);
+    if (result.stays.length) console.log(`Still here: ${copies(result.stays)}.`);
+    return;
+  }
+  if (!file) throw new Error('Use: wisdom import FILE, or wisdom import --remove SESSION[~N]');
   const result = await call(await ensureDaemon(dataDir, port), '/import', { file: path.resolve(file) });
   const when = (iso: string) => `${iso.slice(0, 16).replace('T', ' ')}Z`;
-  const count = result.sessions.length === 1 ? '1 shared session' : `${result.sessions.length} shared sessions`;
-  console.log(`${result.added ? 'Imported' : 'Already imported:'} ${count} from ${result.shared.project}, shared ${when(result.shared.sharedAt)}:`);
-  for (const session of result.sessions) console.log(`  ${session.captureId}  ${session.harness}  ${session.turns === 1 ? '1 turn' : `${session.turns} turns`}`);
-  if (result.shared.redactions) console.log(`The sender redacted ${result.shared.redactions === 1 ? '1 value' : `${result.shared.redactions} values`}.`);
-  for (const id of result.alsoRecordedHere) console.log(`${id} is also recorded in this project, so reads show your own recording.`);
-  console.log(`Read-only, as recorded on the sender's machine. Read it with: wisdom glance ${result.sessions[0].captureId.slice(0, 8)}`);
+  const sessions: { captureId: string; harness: string; state: 'new' | 'here' | 'older' | 'yours'; copy?: number; turns?: number }[] = result.sessions;
+  const added = sessions.filter(session => session.state === 'new').length;
+  const from = `from ${result.shared.project}, shared ${when(result.shared.sharedAt)}`;
+  console.log(added ? `Imported ${added === 1 ? '1 shared session' : `${added} shared sessions`} ${from}:` : `Nothing new ${from}:`);
+  for (const session of sessions) {
+    const what = session.state === 'new' ? `${session.turns === 1 ? '1 turn' : `${session.turns} turns`}, copy ~${session.copy}`
+      : session.state === 'here' ? `already here as ~${session.copy}`
+      : session.state === 'older' ? `older than ~${session.copy} here, which holds all of it; not kept`
+      : 'recorded in this project, so your own recording is what reads show; not kept';
+    console.log(`  ${session.captureId}  ${session.harness}  ${what}`);
+  }
+  if (added && result.shared.redactions) console.log(`The sender redacted ${result.shared.redactions === 1 ? '1 value' : `${result.shared.redactions} values`}.`);
+  const readable = sessions.find(session => session.state !== 'yours');
+  if (readable) console.log(`Read-only, as recorded on the sender's machine. Read it with: wisdom glance ${readable.captureId}`);
 }
 
 /** `wisdom handoff`: continue work in another session that reads this one first, a new session

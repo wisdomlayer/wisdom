@@ -267,8 +267,10 @@ test('a handoff into a running session starts nothing and prints the prompt to p
     await send(daemon.connection, root, 'codex', 'bbbbbbbb-3333', 'input');
     assert.match(await said('bbbbbbbb', '--source', 'codex-b'), /^Session bbbbbbbb-3333 is still running/);
     assert.match(await said('claude-a', '--source', 'bbbbbbbb'), /^Session claude-a is still running, .* wisdom handoff claude --source bbbbbbbb-3333$/m);
-    assert.equal(await said('aaaaaaaa'), '"aaaaaaaa" matches 2 sessions; use more of the ID. glance lists them.');
-    assert.equal(await said('codex', '--source', 'aaaaaaaa'), '"aaaaaaaa" matches 2 sessions; use more of the ID. glance lists them.');
+    // Two sessions starting the same way are refused, each listed so one can be picked.
+    const twoSessions = /^"aaaaaaaa" matches 2 sessions; give more of the ID:\n {2}aaaaaaaa-\d{4} {2}claude-code {2}\S+ \S+Z {2}yours\n {2}aaaaaaaa-\d{4} {2}claude-code {2}\S+ \S+Z {2}yours$/;
+    assert.match(await said('aaaaaaaa'), twoSessions);
+    assert.match(await said('codex', '--source', 'aaaaaaaa'), twoSessions);
     assert.match(await said('bbbbbbb'), /^bbbbbbb is neither a harness/);
     await send(daemon.connection, root, 'pi', 'pi-c', 'input');
     assert.match(await said('ask', 'pi-c', '--source', 'codex-b'), /^Session pi-c is a Pi session; Pi cannot be asked in the background:/);
