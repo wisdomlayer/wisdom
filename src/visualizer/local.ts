@@ -7,9 +7,9 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { gitText, listRefs } from '../team/gitrefs.js';
+import { gitText, listRefs, recorderIn } from '../team/gitrefs.js';
 import { ReadStore } from '../storage/readstore.js';
-import { remoteSessions, storeEvidence } from './evidence.js';
+import { remoteSessions, storeEvidence, type RemoteSessions } from './evidence.js';
 import { readDeleted } from '../team/team.js';
 import type { SessionStore } from '../storage/store.js';
 import { buildData, writeData, type BuildInput } from './build.js';
@@ -45,23 +45,26 @@ export function localSignature(project: string, store: ReadStore): string {
  * refs/wisdom/fetched/sessions/), read into a cache of Commits' own beside its data. */
 export const commitsSharedDir = (dataDir: string) => path.join(dataDir, 'commits', 'shared');
 
-/** This machine's recorder ID, if it has made one (making a record makes it). */
-function recorderHere(dataDir: string): string | undefined {
-  try { const id = JSON.parse(fs.readFileSync(path.join(dataDir, 'recorder.json'), 'utf8')).id; return typeof id === 'string' ? id : undefined; } catch { return undefined; }
-}
-
 /** The build input for this machine: its own recordings, and the teammates' sessions fetched
  * here. Each session's version is its newest record (its fetched ref, for a teammate's), so a
  * turn file is made again only when its session changed. */
 export function localInput(project: string, store: ReadStore, main: string,
-  fetched: { stores: (id: string) => SessionStore | undefined; ids: () => string[]; version: (id: string) => string | undefined } = { stores: () => undefined, ids: () => [], version: () => undefined },
+  fetched: Pick<RemoteSessions, 'stores' | 'all' | 'ids' | 'version'> = { stores: () => undefined, all: () => [], ids: () => [], version: () => undefined },
   recorder?: string): BuildInput {
   const versions = store.database.sessionVersions();
   const held = new Set(store.database.manifests().map(m => m.captureId));
   // A store only for a session it holds: a session recorded elsewhere and not fetched, or deleted,
   // is missing, never a step that "changed" (checkStep tells the two apart by this).
-  const evidence = storeEvidence(id => held.has(id) ? store : fetched.stores(id), () => [...new Set([...held, ...fetched.ids()])],
-    id => versions.has(id) ? `r${versions.get(id)}` : fetched.version(id));
+  // Each session by its recorder: this machine's own only when the record says it is (policy 5.41);
+  // a record with no recorder, the one session here with that ID.
+  const lookup = (id: string, by?: string): SessionStore | undefined => {
+    const own = held.has(id) ? store : undefined;
+    if (by) return by === recorder ? own : fetched.stores(id, by);
+    const all = [...(own ? [own] : []), ...fetched.all(id)];
+    return all.length === 1 ? all[0] : undefined;
+  };
+  const evidence = storeEvidence(lookup, () => [...new Set([...held, ...fetched.ids()])],
+    (id, by) => lookup(id, by) === store ? (versions.has(id) ? `r${versions.get(id)}` : undefined) : fetched.version(id, by));
   const branches = [...listRefs(project, 'refs/heads/').keys()].map(ref => ref.slice('refs/heads/'.length))
     .filter(name => name !== main).map(name => ({ name, ref: `refs/heads/${name}` }));
   return { project, mode: 'local', main: { name: main, ref: `refs/heads/${main}` }, branches, evidence, wisdomVersion: version(), here: { recorder, deleted: deletedKeys(project) } };
@@ -79,7 +82,7 @@ export function buildLocal(project: string, dataDir: string, out = commitsDataDi
   const store = new ReadStore(dataDir);
   const fetched = remoteSessions(project, commitsSharedDir(dataDir));
   try {
-    const input = localInput(project, store, main, fetched, recorderHere(dataDir));
+    const input = localInput(project, store, main, fetched, recorderIn(dataDir));
     fs.mkdirSync(path.dirname(out), { recursive: true });
     return writeData(out, input, buildData(input));
   } finally { fetched.close(); store.close(); }

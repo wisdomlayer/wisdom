@@ -95,7 +95,7 @@ smallest proof, compare the final reply's claims with the evidence, and stop.
 - `in (harness notice)` is a message the harness wrote to wake the agent, not something a person asked.
 - `shared copy from …` in a glance header: a teammate's session, imported read-only. `[redacted by sender: …]`
   marks a value the sender removed, not something the agent wrote.
-- `copy ~N · …` under that line: that session has several copies here; `<id>~N` opens another, the plain ID the latest.
+- `share <share-id> · session <id> · …` under that line: a share, named by its share ID; `fetched for a commit · …`: the team's copy of a teammate's session, evidence for its commits. Use the name the list or error gives (a share ID, or `<recorder>/<id>`) to open one of several.
 - `cloned from <id>` in a glance header: this session began as a copy of that one. Its earlier turns
   happened there; open them in that session.
 - `continues <id>` or `continued after <id>` in a glance header: this session carries on that session's work, after

@@ -243,20 +243,21 @@ test('commands that read Wisdom are not searched', () => project(async ({ open, 
   assert.match(await find({ search: ['walrus'] }), /No turn matches/);
 }));
 
-test('imported sessions are searched too, unless this project recorded them itself', () => project(async ({ open, turn, daemon }) => {
+test('shares and fetched sessions are searched too, each under its own name, beside your own of the same ID', () => project(async ({ open, turn, daemon }) => {
   await open('aaaaaaaa-1');
   await turn('aaaaaaaa-1', 'walrus', 'mine');
-  // A shared copy as the daemon passes it: its store, and its line in the session list.
+  // Teammates' sessions as the daemon passes them: a share, and a fetched session with your own session's ID.
   await project(async other => {
     await other.open('cccccccc-3'); await other.turn('cccccccc-3', 'walrus', 'theirs');
-    await other.open('aaaaaaaa-1'); await other.turn('aaaaaaaa-1', 'walrus', 'a copy of mine');
+    await other.open('aaaaaaaa-1'); await other.turn('aaaaaaaa-1', 'walrus', 'another machine under my ID');
     const shared = { project: 'their-project', sharedAt: '2026-01-01T00:00:00Z' };
-    const copy: any = { dataDir: other.daemon.captures.dataDir, database: other.daemon.captures.database, get: (id: string) => other.daemon.captures.get(id), shared };
-    const list = ['cccccccc-3', 'aaaaaaaa-1'].map(captureId => ({ captureId, harness: 'claude-code', startedAt: '', turns: 1, ...shared }));
-    const text = ledger(daemon.captures, { glance: true, search: ['walrus'] }, list, id => id === 'cccccccc-3' ? copy : daemon.captures);
-    assert.deepEqual(places(text).sort(), ['aaaaaaaa t1', 'cccccccc t1']);
-    assert.match(text, /^t1 in cccccccc .*shared copy from their-project/m);
-    assert.doesNotMatch(text, /a copy of mine/);
+    const store: any = { dataDir: other.daemon.captures.dataDir, database: other.daemon.captures.database, get: (id: string) => other.daemon.captures.get(id), shared };
+    const list = [{ name: 'c0ffee01', captureId: 'cccccccc-3', harness: 'claude-code', startedAt: '', turns: 1, store, ...shared },
+      { name: 'rec-b/aaaaaaaa-1', captureId: 'aaaaaaaa-1', harness: 'claude-code', startedAt: '', turns: 1, store, fetched: true, recorder: 'rec-b', ...shared }];
+    const text = ledger(daemon.captures, { glance: true, search: ['walrus'] }, list);
+    assert.deepEqual(places(text).sort(), ['aaaaaaaa t1', 'c0ffee01 t1', 'rec-b/aaaaaaaa-1 t1']);
+    assert.match(text, /^t1 in c0ffee01  claude-code .*share of session cccccccc-3 from their-project/m);
+    assert.match(text, /^t1 in rec-b\/aaaaaaaa-1  claude-code .*fetched for a commit, session aaaaaaaa-1/m);
   });
 }));
 

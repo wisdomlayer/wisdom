@@ -435,7 +435,8 @@ const importsFile = teamImportsFile;
  * records and links, the records those links lead to, and the teammates' sessions those records
  * name, which become read-only copies here (a newer version replaces the older one). The
  * deletion list comes whole and is applied whole, whatever the branches reach (policy 5.18). */
-export function fetchTeam(captures: SessionStore, library: SharedLibrary, dataDir: string, remoteName?: string): { imported: string[]; removed: string[]; notRemoved: number; records: number } {
+export function fetchTeam(captures: SessionStore, library: SharedLibrary, dataDir: string, remoteName?: string):
+  { imported: string[]; removed: string[]; notRemoved: number; records: number; sharesKept: { session: string; share: string }[] } {
   const project = projectOf(captures);
   const policy = policyOrThrow(project);
   const remote = remoteName ?? policy.remote ?? 'origin';
@@ -462,6 +463,7 @@ export function fetchTeam(captures: SessionStore, library: SharedLibrary, dataDi
   fetchOnly(project, remote, refs, [...keys].filter(key => !deleted.has(key)).map((key): Spec => [`${base}sessions/${key}`, `${FETCHED}${key}`]));
   const imports: Imports = fs.existsSync(importsFile(dataDir)) ? JSON.parse(fs.readFileSync(importsFile(dataDir), 'utf8')) : {};
   const imported: string[] = [], removed: string[] = [];
+  const sharesKept: { session: string; share: string }[] = [];
   for (const [ref, sha] of listRefs(project, FETCHED)) {
     const key = ref.slice(FETCHED.length);
     if (key.startsWith(`${me}/`) || deleted.has(key) || imports[key]?.commit === sha) continue;
@@ -480,12 +482,18 @@ export function fetchTeam(captures: SessionStore, library: SharedLibrary, dataDi
   for (const key of deleted) {
     // A copy whose folder could not be deleted yet stays on the library's pending list, which
     // finishes it at the next fetch or daemon start; it is not counted as removed until then.
-    if (imports[key]) { if (library.remove(imports[key].shareId, { forget: true })) removed.push(key); delete imports[key]; }
+    if (imports[key]) {
+      // Shares made from it are the person's (policy 5.41): they stay, each said by its share ID.
+      const id = library.all.find(store => store.shared.shareId === imports[key].shareId)?.ids[0];
+      if (id) for (const share of library.sharesOf(id)) sharesKept.push({ session: id, share });
+      if (library.remove(imports[key].shareId)) removed.push(key);
+      delete imports[key];
+    }
     deleteRef(project, `${FETCHED}${key}`);
     if (key.startsWith(`${me}/`)) deleteRef(project, sessionRef(key));
   }
   writeJson(importsFile(dataDir), imports);
-  return { imported, removed, notRemoved: library.pending.length, records: listRefs(project, 'refs/wisdom/records/').size };
+  return { imported, removed, notRemoved: library.pending.length, records: listRefs(project, 'refs/wisdom/records/').size, sharesKept };
 }
 
 /** Add keys to the team's deletion list and remove their refs from the remote. The list is

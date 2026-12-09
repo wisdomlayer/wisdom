@@ -1,6 +1,6 @@
 import { EvidenceReader } from '../storage/evidence.js';
 import type { CommitRecord, IgnoredSession } from './commits.js';
-import type { SessionStore } from '../storage/store.js';
+import { forRecord, type Lookup, type SessionStore } from '../storage/store.js';
 
 /** A commit's items and the plain guide: what a commit's record says, in sentences, with no
  * model. The plain guide is written by the team-mode job unless a person turned the model on,
@@ -183,7 +183,7 @@ const REQUEST_CHARS = 300;
 /** Each turn that made part of the commit, with its request. It says what and where, never why
  * beyond those requests. A long request is cut, and the cut says how to read the rest. `stores`
  * finds the store that holds a session; a turn of a session not found here has no request. */
-export function plainGuide(record: CommitRecord, stores: (id: string) => SessionStore | undefined, ignored: IgnoredSession[] = []): string {
+export function plainGuide(record: CommitRecord, stores: Lookup, ignored: IgnoredSession[] = []): string {
   const out = ['## Summary', plainSummary(record), '', '## Turns'];
   for (const lines of plainItems(record, stores, ignored).values()) out.push(...lines);
   return out.join('\n') + '\n' + notRead(record, ignored);
@@ -223,7 +223,9 @@ export const plainSummary = (record: CommitRecord) => `${record.commit.subject.s
 
 /** Each item of the plain guide by its key: its `- key · label` line and its paragraph. A model's
  * guide that leaves items out has them filled from here (guides.ts fillFromPlain). */
-export function plainItems(record: CommitRecord, stores: (id: string) => SessionStore | undefined, ignored: IgnoredSession[] = []): Map<string, string[]> {
+export function plainItems(record: CommitRecord, lookup: Lookup, ignored: IgnoredSession[] = []): Map<string, string[]> {
+  // Each session as the record names it: its recorder's, never another's under the same ID (policy 5.41).
+  const stores = forRecord(lookup, record);
   const out = new Map<string, string[]>();
   for (const item of turnItems(record, ignored)) {
     const head = `- ${item.key} · ${item.label}`;

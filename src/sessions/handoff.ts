@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { call } from '../service/client.js';
 import type { Connection } from '../service/daemon.js';
 import { adapter } from '../harnesses/index.js';
-import { differingFiles } from './clone.js';
+import { differingFiles, fetchedRefusal } from './clone.js';
 import { gitText } from '../team/gitrefs.js';
 import { settingsOrDefaults } from '../core/settings.js';
 
@@ -131,7 +131,9 @@ async function projectSessions(connection: Connection): Promise<HandoffSession[]
  * fits several sessions with the list. This project's own recording comes first in `sessions`, so
  * it wins over a shared copy of it. */
 async function named(connection: Connection, sessions: HandoffSession[], ref: string): Promise<HandoffSession | undefined> {
-  const { captureId } = await call(connection, '/resolve', { name: ref });
+  const { captureId, kind } = await call(connection, '/resolve', { name: ref });
+  // The team's fetched sessions are a commit's evidence, never worked from (policy 5.41).
+  if (kind === 'fetched') throw new Error(fetchedRefusal(captureId, 'handed off from'));
   return captureId ? sessions.find(session => session.captureId === captureId) : undefined;
 }
 

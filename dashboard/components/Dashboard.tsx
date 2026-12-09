@@ -151,7 +151,7 @@ export function Dashboard() {
           </div>
           <SessionList sessions={sessions} titles={titles} selected={view.capture} onSelect={capture => { setView({ capture }); if (narrow()) setDrawer(false); }} />
           {shared.length > 0 && <>
-            <div className="list-heading">Shared with you · read-only</div>
+            <div className="list-heading">Shared with you · read-only, by share ID</div>
             <SessionList sessions={shared} titles={titles} selected={view.capture} onSelect={capture => { setView({ capture }); if (narrow()) setDrawer(false); }} />
           </>}
         </aside>

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { CopyNote, SessionStore, SharedInfo, SharedSession } from '../storage/store.js';
+import { forRecord, type CopyNote, type Lookup, type SessionStore, type SharedInfo, type SharedSession } from '../storage/store.js';
 import { ledgerSchema, type LedgerRecord, type LedgerRequest, type Manifest } from '../core/schema.js';
 import { EvidenceReader, evidenceVersion } from '../storage/evidence.js';
 import { betterResult, conversation, type Change, type Subagent, type TurnItem } from './conversation.js';
@@ -8,7 +8,7 @@ import { nameOne } from './names.js';
 import { SearchIndex, type KeptTurn, type SearchHit, type SearchQuery, type SearchSession, type SearchTurn } from './search.js';
 import { adapter, sessionPlace } from '../harnesses/index.js';
 import { agentWork, explainsAll, projectOf, readCommit, toRecord, windowStart, windowTurns, workFor, type CommitInfo, type CommitRecord, type RecordStep, type Target } from '../team/commits.js';
-import { gitText, patchId, readFile, readPolicy, recordRef, recordText, refSafe } from '../team/gitrefs.js';
+import { gitText, patchId, readFile, readPolicy, recordRef, recordText, recorderIn, refSafe } from '../team/gitrefs.js';
 import { addedTo, carriedRecords, followLinks, linkWords, readLink, type CommitLink } from '../team/links.js';
 import { plainGuide, problemSummary, writtenBy } from '../team/plain.js';
 import { wisdomVersion } from '../setup/doctor.js';
@@ -29,7 +29,7 @@ type Context = { captures: SessionStore; version: number; manifest: Manifest; re
 /** `shared` lists sessions imported from share files, for the plain session list only. `copy`:
  * which of a session's copies this store is, when there are several (policy 5.39). */
 export function ledger(captures: SessionStore, input: unknown, shared: SharedSession[] = [],
-  stores: (id: string) => SessionStore | undefined = id => captures.database.manifests().some(m => m.captureId === id) ? captures : undefined,
+  stores: Lookup = id => captures.database.manifests().some(m => m.captureId === id) ? captures : undefined,
   copy?: CopyNote): string {
   const parsed = ledgerSchema.safeParse(input);
   if (!parsed.success) throw new Error(`Invalid ledger request. ${parsed.error.issues.map(i => `${i.path.join('.') || 'request'}: ${i.message}`).join('; ')}. `
@@ -45,7 +45,7 @@ export function ledger(captures: SessionStore, input: unknown, shared: SharedSes
   if (request.search || request.file !== undefined || request.since !== undefined) {
     if (!request.glance || request.capture) throw new Error('search, file and since go with glance and no capture: { glance: true, search: ["session naming", "rename session"] }.');
     if (!request.search && request.file === undefined) throw new Error('since goes with search or file.');
-    return searchGlance(captures, version, request, shared, stores);
+    return searchGlance(captures, version, request, shared);
   }
   if (request.glance && !request.capture) return sessions(captures, version, shared, request.from);
   if (!request.capture) throw new Error('open needs capture: an ID from glance, or "latest".');
@@ -270,20 +270,19 @@ function sessions(captures: SessionStore, version: number, shared: SharedSession
   for (const m of manifests) {
     lines.push(`${m.captureId}  ${m.harness}  ${m.status}  ${minute(m.startedAt)}  ${plural(counts.get(m.captureId) ?? 0, 'turn')}  ${m.workspaceRoot}`);
   }
-  // Shared copies have versions of their own, so this list's version does not cover them. A
-  // teammate's session that only a team fetch brought belongs to its commits: counted, not listed.
-  const own = new Set(manifests.map(m => m.captureId));
-  const listed = shared.filter(s => !s.fetched && !own.has(s.captureId));
-  const fetched = shared.filter(s => s.fetched && !own.has(s.captureId)).length;
+  // Shares have versions of their own, so this list's version does not cover them. A teammate's
+  // session that a team fetch brought belongs to its commits: counted, not listed (policy 5.41).
+  const listed = shared.filter(s => !s.fetched);
+  const fetched = shared.filter(s => s.fetched).length;
   if (listed.length) {
-    lines.push(...(manifests.length ? [''] : []), `shared with you · ${number(listed.length)}, read-only`, '');
-    for (const s of [...listed].sort((a, b) => b.startedAt.localeCompare(a.startedAt))) {
-      lines.push(`${s.captureId}  ${s.harness}  ${minute(s.startedAt)}  ${plural(s.turns, 'turn')}  from ${s.project}, shared ${minute(s.sharedAt)}`);
+    lines.push(...(manifests.length ? [''] : []), `shared with you · ${plural(listed.length, 'share')}, read-only, each named by its share ID`, '');
+    for (const s of [...listed].sort((a, b) => b.sharedAt.localeCompare(a.sharedAt) || b.startedAt.localeCompare(a.startedAt))) {
+      lines.push(`${s.name}  ${s.harness}  ${minute(s.startedAt)}  ${plural(s.turns, 'turn')}  session ${s.captureId}  from ${s.project}, shared ${minute(s.sharedAt)}`);
     }
   }
   if (fetched) lines.push(...(manifests.length || listed.length ? [''] : []),
     `fetched for commits · ${number(fetched)} ${fetched === 1 ? "teammate's session" : "teammates' sessions"}, not listed: read them through their commits (wisdom glance --commit <commit>, or wisdom view commits), or glance one by its ID`);
-  lines.push('', 'To read one, glance its ID or its first 8 characters.');
+  lines.push('', `To read one, glance its ID or its first 8 characters${listed.length ? '; a share, its share ID' : ''}.`);
   return respond(lines, from, { glance: true, at: version });
 }
 
@@ -402,23 +401,25 @@ export function keepSearched(captures: SessionStore, ids: string[]): void {
   held.old?.index.keep(new Set(ids));
 }
 
-type Source = { id: string; store: SessionStore };
+/** `id`: the name the index keys it by and a read opens it with (a share ID, a fetched session's
+ * name); `captureId`: the session ID inside its store, as recorded. */
+type Source = { id: string; captureId: string; store: SessionStore; shared?: SharedSession };
 
-/** This project's sessions, and the shared copies of sessions it did not record itself. */
-function searchSources(captures: SessionStore, shared: SharedSession[], stores: (id: string) => SessionStore | undefined): Source[] {
+/** This project's sessions, then every share and fetched session, each under its own name, so one
+ * session ID held twice (yours and a teammate's, two shares) is two sources (policy 5.41). */
+function searchSources(captures: SessionStore, shared: SharedSession[]): Source[] {
   const own = captures.database.manifests().map(m => m.captureId);
-  // A shared copy's versions are its own: it is read as it was imported. This project's own recording of a session is the one shown.
-  const copies = shared.filter(s => !own.includes(s.captureId));
-  return [...own.map(id => ({ id, store: captures })), ...copies.flatMap(s => { const store = stores(s.captureId); return store ? [{ id: s.captureId, store }] : []; })];
+  // A shared copy's versions are its own: it is read as it was imported.
+  return [...own.map(id => ({ id, captureId: id, store: captures })), ...shared.map(s => ({ id: s.name, captureId: s.captureId, store: s.store, shared: s }))];
 }
 
 function searchSessions(sources: Source[], captures: SessionStore, version: number): SearchSession[] {
   const versions = new Map<SessionStore, Map<string, number>>();
-  return sources.flatMap(({ id, store }) => {
+  return sources.flatMap(({ id, captureId, store }) => {
     const at = store === captures ? version : store.database.revision;
-    const newest = (versions.get(store) ?? versions.set(store, store.database.sessionVersions(at)).get(store)!).get(id);
-    return newest === undefined ? [] : [{ id, stamp: `${store.dataDir}@${newest}`,
-      turns: held => searchTurns({ captures: store, version: at, manifest: store.get(id).manifest, reader: new EvidenceReader(store) }, held) }];
+    const newest = (versions.get(store) ?? versions.set(store, store.database.sessionVersions(at)).get(store)!).get(captureId);
+    return newest === undefined ? [] : [{ id, stamp: `${store.dataDir}/${captureId}@${newest}`,
+      turns: held => searchTurns({ captures: store, version: at, manifest: store.get(captureId).manifest, reader: new EvidenceReader(store) }, held) }];
   });
 }
 
@@ -460,8 +461,7 @@ function answerKey(asked: Asked, version: number, sources: Source[], captures: S
  * time, letting hooks and other requests in between, so the first search after a start does not
  * hold everything else up while it reads every session. Searches that arrive meanwhile wait for
  * the same build. Nothing to do when the request is a kept answer's next page. */
-export async function prepareSearch(captures: SessionStore, input: unknown, shared: SharedSession[] = [],
-  stores: (id: string) => SessionStore | undefined = () => undefined): Promise<void> {
+export async function prepareSearch(captures: SessionStore, input: unknown, shared: SharedSession[] = []): Promise<void> {
   const parsed = ledgerSchema.safeParse(input);
   if (!parsed.success) return;
   const request = parsed.data;
@@ -469,7 +469,7 @@ export async function prepareSearch(captures: SessionStore, input: unknown, shar
   let asked: Asked;
   try { asked = searchQuery(request, captures); } catch { return; }
   const held = searchIndexes(captures);
-  const sources = searchSources(captures, shared, stores);
+  const sources = searchSources(captures, shared);
   const version = request.at ?? captures.database.revision;
   if (held.answers.has(answerKey(asked, version, sources, captures))) return;
   held.building ??= (async () => {
@@ -485,10 +485,9 @@ export async function prepareSearch(captures: SessionStore, input: unknown, shar
 
 /** Turns across sessions that hold the words, or changed the file, best first. Each result
  * names the position that opens it; the turn itself is the evidence. */
-function searchGlance(captures: SessionStore, version: number, request: LedgerRequest, shared: SharedSession[],
-  stores: (id: string) => SessionStore | undefined): string {
+function searchGlance(captures: SessionStore, version: number, request: LedgerRequest, shared: SharedSession[]): string {
   const asked = searchQuery(request, captures);
-  const sources = searchSources(captures, shared, stores);
+  const sources = searchSources(captures, shared);
   const held = searchIndexes(captures);
   const key = answerKey(asked, version, sources, captures);
   const kept = held.answers.get(key);
@@ -513,7 +512,7 @@ function searchGlance(captures: SessionStore, version: number, request: LedgerRe
   index.sync(wanted, index === held.now ? undefined : held.now);
 
   const { phrases } = asked;
-  const storeOf = new Map(sources.map(s => [s.id, s.store]));
+  const sourceOf = new Map(sources.map(s => [s.id, s]));
   const hits = index.find(asked);
   const all = hits.filter(hit => hit.match?.all).length;
   const what = [phrases.map(p => JSON.stringify(p)).join(', '), asked.file === undefined ? '' : `changed ${JSON.stringify(asked.file)}`,
@@ -521,8 +520,9 @@ function searchGlance(captures: SessionStore, version: number, request: LedgerRe
   const lines = [`search · ${what} · ${phrases.length ? `${plural(all, 'turn')} with all the words${hits.length > all ? `, ${number(hits.length - all)} with some` : ''}, best first` : `${plural(hits.length, 'turn')}, newest first`} · version ${version}`,
     ...[...index.failed].sort(([a], [b]) => a.localeCompare(b)).map(([id, why]) => `not searched: session ${id}, which could not be read: ${why.replace(/\s+/g, ' ')}`),
     ...[...index.partial].sort(([a], [b]) => a.localeCompare(b)).map(([id, positions]) => `searched in part: ${positions.join(', ')} in session ${id}, of which some could not be read; the next search reads them again`)];
-  const shortIds = sources.map(s => short(s.id));
-  const name = (id: string) => shortIds.filter(s => s === short(id)).length > 1 ? id : short(id);
+  // A session ID is shortened as glance takes it; a share's or a fetched session's own name is said whole.
+  const shortIds = sources.filter(s => s.id === s.captureId).map(s => short(s.id));
+  const name = (id: string) => sourceOf.get(id)?.captureId !== id || shortIds.filter(s => s === short(id)).length > 1 ? id : short(id);
   if (hits.length) lines.push(`To read one, open its position, such as ${JSON.stringify({ capture: name(hits[0].session), open: hits[0].position })}. A result says where the words are, not that it answers the question.`);
   lines.push('');
   const head = lines.length;
@@ -534,10 +534,11 @@ function searchGlance(captures: SessionStore, version: number, request: LedgerRe
     return line.length > WRAP ? line.slice(0, WRAP - 1) + '…' : line;
   };
   hits.forEach(hit => {
-    const store = storeOf.get(hit.session)!;
-    const harness = store.get(hit.session).manifest.harness;
+    const { store, captureId, shared: from } = sourceOf.get(hit.session)!;
+    const harness = store.get(captureId).manifest.harness;
+    const where = !from ? '' : from.fetched ? `  fetched for a commit, session ${captureId}` : `  share of session ${captureId} from ${from.project}`;
     // The match line is filled in when its page is read (`answerPage`).
-    lines.push(`${hit.position} in ${name(hit.session)}  ${harness}  ${minute(hit.at)}${store.shared ? `  shared copy from ${store.shared.project}` : ''}${hit.unfinished ? ' · not finished at this version' : ''} · ${hit.facts}`,
+    lines.push(`${hit.position} in ${name(hit.session)}  ${harness}  ${minute(hit.at)}${where}${hit.unfinished ? ' · not finished at this version' : ''} · ${hit.facts}`,
       `${INDENT}${hit.label.padEnd(8)}  ${start(hit.input)}`, `${INDENT}match     changed the file`, '');
   });
   if (!hits.length) lines.push('No turn matches. Try other words, fewer words, or a file name.');
@@ -706,11 +707,11 @@ function committedHere(project: string, sha: string): boolean {
 
 /** A commit, piece by piece, with the recorded steps that made each one: from the record kept
  * when the commit was made, or worked out now when there is none. */
-function commitGlance(captures: SessionStore, version: number, ref: string, from: number | undefined,
-  stores: (id: string) => SessionStore | undefined): string {
+function commitGlance(captures: SessionStore, version: number, ref: string, from: number | undefined, stores: Lookup): string {
   const project = projectOf(captures);
   const commit = readCommit(project, ref);
-  const harnessOf = (id: string) => stores(id)?.get(id).manifest.harness;
+  // A record worked out now names this project's own sessions only; a kept one's are found through it (renderRecord).
+  const harnessOf = (id: string) => captures.database.manifests().find(m => m.captureId === id)?.harness;
   const next = { glance: true as const, commit: commit.sha, at: version };
   const keptText = recordText(project, commit.sha);
   const kept: CommitRecord | undefined = keptText ? JSON.parse(keptText) : undefined;
@@ -724,8 +725,7 @@ function commitGlance(captures: SessionStore, version: number, ref: string, from
   // Work brought in from other commits (a squash merge, a cherry-pick): the records its message
   // names through their Wisdom-Record lines, besides its own, when no link leads to a record.
   const carried = linked?.some(item => item.record) ? [] : carriedRecords(project, commit.sha, kept);
-  let recorder: string | undefined;
-  try { recorder = JSON.parse(fs.readFileSync(path.join(captures.dataDir, 'recorder.json'), 'utf8')).id; } catch { recorder = undefined; }
+  const recorder = recorderIn(captures.dataDir);
   let deleted: Set<string>;
   try { deleted = new Set((JSON.parse(readFile(project, 'refs/wisdom/deleted', 'deleted.json')?.toString('utf8') ?? '[]') as { key: string }[]).map(d => d.key)); }
   catch { deleted = new Set(); }
@@ -772,9 +772,21 @@ function changeNote(project: string, commit: string, link: CommitLink): string {
 /** The text of a commit record. With `stores`, every step is checked against the session it cites.
  * `local`: in local mode a kept record with agent work and no stored guide shows the plain guide,
  * built now from the record and the requests it cites, never stored. */
-export function renderRecord(record: CommitRecord, version: number | undefined, stores?: (id: string) => SessionStore | undefined,
-  harnessOf: (id: string) => string | undefined = () => undefined, local = false,
+export function renderRecord(record: CommitRecord, version: number | undefined, lookup?: Lookup,
+  harnessFallback: (id: string) => string | undefined = () => undefined, local = false,
   reader: { recorder?: string; madeHere?: boolean; deleted?: Set<string> } = {}): string[] {
+  // Each session as the record names it, by its recorder: another's session under the same ID is never its evidence (policy 5.41).
+  const stores = lookup && forRecord(lookup, record);
+  const harnessOf = (id: string) => { try { return stores?.(id)?.get(id).manifest.harness ?? harnessFallback(id); } catch { return harnessFallback(id); } };
+  // The name that opens the session this record names: its ID, or recorder/ID when the ID alone
+  // would open another one here (your own, or another recorder's under the same ID; policy 5.41).
+  const nameOf = (id: string) => {
+    const recorder = record.sessions.find(s => s.id === id)?.recorder ?? record.recorder;
+    const named = stores?.(id);
+    // What the plain ID opens: your own session first, else the one session here with that ID.
+    const plain = (reader.recorder ? lookup?.(id, reader.recorder) : undefined) ?? lookup?.(id);
+    return named && recorder && plain !== named ? `${recorder}/${id}` : undefined;
+  };
   // A teammate reading someone else's record: "your previous commit" would be wrong (live test 5.11).
   const yours = !reader.recorder || !record.recorder || reader.recorder === record.recorder;
   const { commit } = record;
@@ -850,13 +862,13 @@ export function renderRecord(record: CommitRecord, version: number | undefined, 
     for (const [id, positions] of used) {
       const known = record.sessions.find(s => s.id === id);
       const window = known?.turns ? ` · window ${known.turns[0] === known.turns[1] ? `t${known.turns[0]}` : `t${known.turns[0]}–t${known.turns[1]}`}` : '';
-      lines.push(`${INDENT}${id}  ${harnessOf(id) ?? known?.harness ?? '?'}  ${[...positions].sort(order).join(', ')}${window}`);
+      lines.push(`${INDENT}${nameOf(id) ?? id}  ${harnessOf(id) ?? known?.harness ?? '?'}  ${[...positions].sort(order).join(', ')}${window}`);
     }
     if (record.window) lines.push(`${INDENT}window: ${record.window.since
       ? `since ${yours ? 'your' : 'the recorder\'s'} previous commit on this branch, ${record.window.since.commit.slice(0, 12)} (${minute(new Date(record.window.since.at).toISOString())})`
       : `from the start of these sessions (no earlier commit of ${yours ? 'yours' : 'the recorder\'s'} on this branch)`}, up to this commit`);
     const [id, [at]] = [...used][0];
-    lines.push('', `To read a step, open its position in its session, such as ${JSON.stringify({ capture: short(id), open: at })}.`);
+    lines.push('', `To read a step, open its position in its session, such as ${JSON.stringify({ capture: nameOf(id) ?? short(id), open: at })}.`);
   }
   if (record.guide) {
     const { guide } = record;
@@ -866,7 +878,7 @@ export function renderRecord(record: CommitRecord, version: number | undefined, 
   } else if (record.guideMissing) lines.push('', `guide · none: ${record.guideMissing}`);
   else if (local && stores && agentWork(record)) {
     lines.push('', `guide · plain, built from the record now, no model · derived, not evidence · not stored; a model guide on request: wisdom guide ${commit.sha.slice(0, 12)} --model`);
-    for (const line of plainGuide(record, stores).replace(/\s+$/, '').split(/\r?\n/)) lines.push(line ? INDENT + line : '');
+    for (const line of plainGuide(record, lookup!).replace(/\s+$/, '').split(/\r?\n/)) lines.push(line ? INDENT + line : '');
   }
   return lines;
 }

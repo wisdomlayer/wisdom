@@ -106,7 +106,8 @@ export function WorkTree({ session, readVersion, titles, onBack, onOpen, onDelet
       {session.shared ? (
         <div className="resume-line shared-line">
           <span className="label">shared</span>
-          <span>From {session.shared.project}, shared {since(session.shared.sharedAt)}. Read-only, as recorded on the sender’s machine.
+          <span>{session.sessionId && session.sessionId !== session.captureId && <>Share <code>{session.captureId}</code> of session <code>{session.sessionId}</code>. </>}
+            From {session.shared.project}, shared {since(session.shared.sharedAt)}. Read-only, as recorded on the sender’s machine.
             {session.shared.redactions > 0 && ` The sender redacted ${plural(session.shared.redactions, 'value')}.`}</span>
         </div>
       ) : (

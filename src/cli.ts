@@ -95,7 +95,7 @@ Read a session
 Share a session
   wisdom share <session>...       A file for a teammate who has Wisdom, after a check for secrets
   wisdom import <file>            Read a teammate's shared file here, read-only
-                                  --remove <session>[~N]: take out the copies you imported
+                                  --remove <share-id>: take out a share you imported
   wisdom export <session>         Markdown for anyone, no Wisdom needed, after a check for secrets
                                   --out FILE: where to save (default: .wisdom/shared-out/;
                                   export: - prints it). --redact, --keep-secrets: replace what
@@ -727,30 +727,27 @@ async function exportMarkdown(ref: string | undefined, values: any, dataDir: str
  */
 async function importShare(file: string | undefined, dataDir: string, port?: number, remove?: string): Promise<void> {
   if (remove !== undefined) {
-    if (file) throw new Error('Use: wisdom import FILE, or wisdom import --remove SESSION[~N]');
+    if (file) throw new Error('Use: wisdom import FILE, or wisdom import --remove SHARE-ID');
     const result = await call(await ensureDaemon(dataDir, port), '/import', { remove });
-    const copies = (numbers: number[]) => numbers.map(n => `~${n}`).join(', ');
-    console.log(`Removed ${result.removed.length === 1 ? 'copy' : 'copies'} ${copies(result.removed)} of ${result.captureId}.`);
-    if (result.stays.length) console.log(`Still here: ${copies(result.stays)}.`);
+    console.log(`Removed share ${result.share} of session ${result.captureId}.`);
     return;
   }
-  if (!file) throw new Error('Use: wisdom import FILE, or wisdom import --remove SESSION[~N]');
+  if (!file) throw new Error('Use: wisdom import FILE, or wisdom import --remove SHARE-ID');
   const result = await call(await ensureDaemon(dataDir, port), '/import', { file: path.resolve(file) });
   const when = (iso: string) => `${iso.slice(0, 16).replace('T', ' ')}Z`;
-  const sessions: { captureId: string; harness: string; state: 'new' | 'here' | 'older' | 'yours'; copy?: number; turns?: number }[] = result.sessions;
+  const sessions: { captureId: string; harness: string; state: 'new' | 'here' | 'yours'; share?: string; turns?: number }[] = result.sessions;
   const added = sessions.filter(session => session.state === 'new').length;
   const from = `from ${result.shared.project}, shared ${when(result.shared.sharedAt)}`;
-  console.log(added ? `Imported ${added === 1 ? '1 shared session' : `${added} shared sessions`} ${from}:` : `Nothing new ${from}:`);
+  console.log(added ? `Shared with you ${from}, ${added === 1 ? '1 share' : `${added} shares`}, each named by its share ID:` : `Nothing new ${from}:`);
   for (const session of sessions) {
-    const what = session.state === 'new' ? `${session.turns === 1 ? '1 turn' : `${session.turns} turns`}, copy ~${session.copy}`
-      : session.state === 'here' ? `already here as ~${session.copy}`
-      : session.state === 'older' ? `older than ~${session.copy} here, which holds all of it; not kept`
+    const what = session.state === 'new' ? `${session.turns === 1 ? '1 turn' : `${session.turns} turns`}, session ${session.captureId}`
+      : session.state === 'here' ? `already here: this file was imported before, session ${session.captureId}`
       : 'recorded in this project, so your own recording is what reads show; not kept';
-    console.log(`  ${session.captureId}  ${session.harness}  ${what}`);
+    console.log(`  ${session.share ?? session.captureId}  ${session.harness}  ${what}`);
   }
   if (added && result.shared.redactions) console.log(`The sender redacted ${result.shared.redactions === 1 ? '1 value' : `${result.shared.redactions} values`}.`);
-  const readable = sessions.find(session => session.state !== 'yours');
-  if (readable) console.log(`Read-only, as recorded on the sender's machine. Read it with: wisdom glance ${readable.captureId}`);
+  const readable = sessions.find(session => session.share);
+  if (readable) console.log(`Read-only, as recorded on the sender's machine. Read it with: wisdom glance ${readable.share} · remove it with: wisdom import --remove ${readable.share}`);
 }
 
 /** `wisdom handoff`: continue work in another session that reads this one first, a new session
@@ -947,6 +944,7 @@ async function teamCommand(command: string, args: string[], values: { remote?: s
   if (action === 'fetch') {
     const result = await call(connection, '/team', { action: 'fetch', remote: values.remote });
     console.log(`${result.imported.length} teammate session${result.imported.length === 1 ? '' : 's'} updated, ${result.removed.length} removed by the team's deletion list, ${result.records} commit records here.`);
+    for (const kept of result.sharesKept ?? []) console.log(`The team deleted session ${kept.session}; your share ${kept.share} of it stays: wisdom import --remove ${kept.share}`);
     if (result.notRemoved) console.log(`${result.notRemoved} removed teammate cop${result.notRemoved === 1 ? 'y is' : 'ies are'} still on disk (a file was in use). Wisdom deletes ${result.notRemoved === 1 ? 'it' : 'them'} at the next team fetch or when it starts.`);
     return 0;
   }

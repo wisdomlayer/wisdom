@@ -48,12 +48,18 @@ export function cloneTranscript(harness: string, text: string, clone: { from: st
   }).join('\n');
 }
 
+/** Why the team's copy of a session is not worked from, and what to do instead. */
+export const fetchedRefusal = (name: string, verb: string) =>
+  `${name} is the team's copy, fetched for a commit: it is read through its commit (wisdom glance ${name}), never ${verb}. To work from it, ask its author to share it with you (wisdom share), and use the share.`;
+
 /** Copy a session, this project's own or a shared one, into a new session of the same harness
  * in this project. A clone is always a new session: it takes a fresh ID and refuses one that is
  * already in use, so it can never overwrite or disturb another session. The note is written
  * before the transcript, so the daemon never sees the copy without knowing what it is.
  */
 export async function planClone(connection: Connection, dataDir: string, ref: string, cwd: string, now = new Date()): Promise<ClonePlan> {
+  const named = await call(connection, '/resolve', { name: ref });
+  if (named.kind === 'fetched') throw new Error(fetchedRefusal(named.captureId, 'cloned'));
   const source: Source = await call(connection, '/view', { view: 'transcript', capture: ref });
   const { manifest } = source;
   if (!source.file || !source.bytes) throw new Error(`${manifest.captureId} has no copy of its harness transcript, so it cannot be cloned. Read it instead, or hand off from it.`);
