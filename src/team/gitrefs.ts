@@ -360,6 +360,11 @@ export function recorderId(dataDir: string): string {
   return id;
 }
 
+/** This data folder's recorder ID if it has one; never makes one (a reader's question). */
+export function recorderIn(dataDir: string): string | undefined {
+  try { const id = JSON.parse(fs.readFileSync(path.join(dataDir, 'recorder.json'), 'utf8')).id; return typeof id === 'string' && /^[A-Za-z0-9-]+$/.test(id) ? id : undefined; } catch { return undefined; }
+}
+
 /** The person's git identity, labelled as such: git does not verify it. */
 export function gitIdentity(cwd: string): { name: string; email: string; basis: 'git config' } | undefined {
   try {

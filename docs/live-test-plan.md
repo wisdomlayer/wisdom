@@ -233,7 +233,7 @@ Put several cases in one PR to save time: the check prints one line per commit.
 | # | Do | Proof | You should see |
 | --- | --- | --- | --- |
 | 7.1 | Alice: `wisdom team delete <session>` | `ls-remote`; `git show refs/wisdom/deleted:deleted.json` | The ref gone here and on the remote; the key in the list; Alice's own recording kept |
-| 7.2 | Bob: `wisdom team fetch`; read a commit that named it | Output; glance; `.wisdom/shared/` | `1 removed`; `(session not available)`; nothing of the session left on Bob's disk (imports and folders match, no `removing.json`, `copies.json` does not name it) |
+| 7.2 | Bob: `wisdom team fetch`; read a commit that named it | Output; glance; `.wisdom/shared/` | `1 removed`; `(session not available)`; nothing of the session left on Bob's disk (imports and folders match, no `removing.json`); a share Bob imported by hand of that session stays, and the fetch says so |
 | 7.3 | Alice pushes again | `ls-remote` | Not pushed back |
 | 7.4 | Set `"retentionDays": 1` (0 counts as unset); `wisdom team prune` | Output; the deletion list | With `keepReferenced`, only sessions no record names are removed |
 | 7.5 | In an empty repo: `git fetch origin <a deleted session's commit sha>` | Output | Write down whether the host still serves it (GitHub does, until its own cleanup) |

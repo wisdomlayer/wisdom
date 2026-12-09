@@ -7,33 +7,30 @@ import { Ledger, hash, writeJson } from '../storage/ledger.js';
 import type { ViewRequest } from '../core/schema.js';
 import { readShare, type ShareFile } from './share.js';
 import { stats } from '../read/stats.js';
-import type { CopyNote, SessionStore, SharedInfo, SharedSession } from '../storage/store.js';
+import type { CopyNote, Lookup, SessionStore, SharedInfo, SharedSession } from '../storage/store.js';
 import { view } from '../read/views.js';
-import { nameOne, type Named } from '../read/names.js';
+import { names } from '../read/names.js';
+import { recorderIn } from '../team/gitrefs.js';
 
 // A shared file names its own sessions and files. Anything outside these shapes could write
 // outside the store's folder, so it is refused.
 const safeId = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-/** A copy's folder is named by the first 16 hex characters of its share file's hash. */
+/** A copy's folder: 16 hex characters of its share file's hash (for a share, of the file with a mark, so
+ * one never shares a folder with a fetched copy of the same file). */
 const SHARE_ID = /^[a-f0-9]{16}$/;
 const safeFile =/^(?:payloads\/[a-f0-9]{64}|native-session\.jsonl|subagents\/[A-Za-z0-9][A-Za-z0-9._-]*\.jsonl)$/;
 
 interface StoreInfo { shareId: string; sourceName: string; importedAt: string; header: ShareFile['header'] }
 
-/** `copies.json`: each session's copies here, numbered `~1`, `~2`… in the order they came. A copy
- * is known by a hash of its record IDs (records are only ever added, never changed), so two
- * exports of an unchanged session are one copy. `last` is the highest number ever given: a
- * number is never moved or reused, even after a copy is removed (policy 5.39). */
-interface Copies { [captureId: string]: { last: number; copies: { [shareId: string]: { n: number; hash: string } } } }
-
-/** What an import did with each session in the file. `copy` is the number of the copy that
- * holds it here: the new one, or the one that already held all its records. */
+/** What a hand import did with each session in the file (policy 5.41): a new share, the share this
+ * same file already made, or refused as this project's own recording. */
 export interface ImportedSession {
   captureId: string;
   harness: string;
-  state: 'new' | 'here' | 'older' | 'yours';
-  copy?: number;
-  /** A new copy's turns. */
+  state: 'new' | 'here' | 'yours';
+  /** The share that holds it here. */
+  share?: string;
+  /** A new share's turns. */
   turns?: number;
 }
 
@@ -44,8 +41,12 @@ export interface Imported { store?: SharedStore; added: boolean; sessions: Impor
 export const turnsIn = (store: SessionStore, id: string) => Number(store.database.sql.prepare(
   `SELECT count(*) AS n FROM records WHERE capture_id=? AND type='input' AND json_extract(body,'$.agentId') IS NULL`).get(id)!.n);
 
-/** A session's records, as one hash: the copy's identity. */
-const recordsHash = (ids: Iterable<string>) => hash([...ids].sort().join('\n'));
+/** A share's ID: 8 hex characters of the hash of its folder and session, so the same file read
+ * twice is the same share, and every other import is a new one (policy 5.41). */
+export const shareKey = (folder: string, captureId: string) => hash(`${folder}/${captureId}`).slice(0, 8);
+
+/** What a name opened: the session inside its store, and how a read introduces it. */
+export interface NamedSession { captureId: string; store: SessionStore; kind: 'own' | 'share' | 'fetched'; name: string; copy?: CopyNote }
 
 /** One imported share file: its own database, built from the file's records, and its
  * sessions' evidence folders. Read-only: nothing records into it, and its versions are its own.
@@ -75,13 +76,15 @@ export class SharedStore implements SessionStore {
 /** `wisdom team fetch` lists here, by teammate and session, which copies it brought. */
 export const teamImportsFile = (dataDir: string) => path.join(dataDir, 'team-imports.json');
 
-/** Every shared file imported into this project, kept in `.wisdom/shared/<share-id>/`. A file
- * dropped into `.wisdom/shared/` is imported by itself.
+/** Every shared file imported into this project, kept in `.wisdom/shared/<folder>/`, in two worlds
+ * (policy 5.41): copies a team fetch brought (listed in `team-imports.json` by recorder and session,
+ * the team's read-only evidence for commits), and shares (every import by hand, each session in it
+ * named by its share ID, the person's to keep or remove). A file dropped into `.wisdom/shared/` is
+ * imported by hand by itself.
  */
 export class SharedLibrary {
   private stores = new Map<string, SharedStore>();
   private lastPoll = 0;
-  private numbers: Copies = {};
 
   /** A folder still `.importing` was cut off mid-import and is never read. One store that
    * cannot be opened is reported and skipped, so it never stops the daemon or the others.
@@ -90,116 +93,131 @@ export class SharedLibrary {
   constructor(readonly dir: string, private readonly own: () => string[] = () => []) {
     if (!fs.existsSync(dir)) return;
     this.finishRemovals();
+    // 0.8.0 numbered copies; numbers are gone, and every copy stays (policy 5.41).
+    fs.rmSync(path.join(dir, 'copies.json'), { force: true });
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       if (!entry.isDirectory() || entry.name.endsWith('.importing') || !fs.existsSync(path.join(dir, entry.name, 'info.json'))) continue;
       try { this.stores.set(entry.name, new SharedStore(path.join(dir, entry.name))); }
       catch (error) { console.error(`Could not open the shared copy in ${path.join(dir, entry.name)}: ${error instanceof Error ? error.message : error}`); }
     }
-    this.number();
-  }
-
-  private get copiesFile(): string { return path.join(this.dir, 'copies.json'); }
-
-  /** Read the copies' numbers, drop those of copies no longer here (their numbers stay used), and
-   * number the copies that have none: those imported before numbers existed, in the order they came. */
-  private number(): void {
-    try { this.numbers = JSON.parse(fs.readFileSync(this.copiesFile, 'utf8')) as Copies; } catch { this.numbers = {}; }
-    const before = JSON.stringify(this.numbers);
-    for (const entry of Object.values(this.numbers)) for (const shareId of Object.keys(entry.copies)) if (!this.stores.has(shareId)) delete entry.copies[shareId];
-    const unnumbered = this.all.flatMap(store => store.ids.filter(id => !this.numbers[id]?.copies[store.shared.shareId]).map(id => ({ store, id })))
-      .sort((a, b) => a.store.shared.importedAt.localeCompare(b.store.shared.importedAt));
-    for (const { store, id } of unnumbered) this.give(id, store.shared.shareId, recordsHash(this.recordIds(store, id)));
-    if (JSON.stringify(this.numbers) !== before) this.saveNumbers();
-  }
-
-  private give(id: string, shareId: string, recordHash: string): number {
-    const entry = this.numbers[id] ??= { last: 0, copies: {} };
-    entry.last += 1;
-    entry.copies[shareId] = { n: entry.last, hash: recordHash };
-    return entry.last;
-  }
-
-  private saveNumbers(): void {
-    fs.mkdirSync(this.dir, { recursive: true });
-    writeJson(this.copiesFile, this.numbers);
-  }
-
-  private recordIds(store: SharedStore, id: string): Set<string> {
-    return new Set(store.database.sql.prepare('SELECT id FROM records WHERE capture_id=?').all(id).map(row => String(row.id)));
-  }
-
-  /** Every copy of this session here, oldest number first. */
-  copies(id: string): { store: SharedStore; n: number; records: number }[] {
-    return this.all.filter(store => store.ids.includes(id))
-      .map(store => ({ store, n: this.numbers[id]?.copies[store.shared.shareId]?.n ?? 0,
-        records: Number(store.database.sql.prepare('SELECT count(*) AS n FROM records WHERE capture_id=?').get(id)!.n) }))
-      .sort((a, b) => a.n - b.n);
   }
 
   get all(): SharedStore[] { return [...this.stores.values()]; }
 
-  /** The copy of this session a read opens when several are here: the one with the most records
-   * (records are only ever added), the newest number breaking a tie (policy 5.39). */
-  best(id: string): SharedStore | undefined {
-    return this.copies(id).reduce<{ store: SharedStore; records: number } | undefined>((a, b) => !a || b.records >= a.records ? b : a, undefined)?.store;
+  /** The copies a team fetch brought: folder → the recorder whose session it holds. */
+  private fetched(): Map<string, string> {
+    try {
+      const imports = JSON.parse(fs.readFileSync(teamImportsFile(path.dirname(this.dir)), 'utf8')) as Record<string, { shareId?: unknown }>;
+      return new Map(Object.entries(imports).filter(([, entry]) => typeof entry?.shareId === 'string').map(([key, entry]) => [entry.shareId as string, key.split('/')[0]]));
+    } catch { return new Map(); }
   }
 
-  /** The session `ref` names, here or in any copy, and the store a read of it goes to: this
-   * project's own recording first, else the copy `~N` names, else the best copy. Undefined when
-   * nothing matches; a short form that fits several sessions is refused with the list, and so is
-   * a copy number this session does not have (policy 5.39). */
-  name(captures: SessionStore, ref: string): { captureId: string; store: SessionStore; copy?: CopyNote } | undefined {
-    const named = this.resolve(captures, ref);
-    if (!named) return undefined;
-    const { id, number, own, fetched } = named;
-    const copies = this.copies(id);
-    if (own) {
-      if (number) throw new Error(`${id} is recorded in this project, and reads show your own recording; ~${number} names a teammate's copy${copies.length ? `, which reads of your session never open` : ', and none is here'}.`);
-      return { captureId: id, store: captures };
+  /** Every teammate's session here: each share, and each fetched session under its name (its
+   * session ID, or recorder/session ID when another session here has that ID). */
+  sessions(ownIds: Iterable<string> = this.own()): SharedSession[] {
+    const fetched = this.fetched();
+    const own = new Set(ownIds);
+    const out: SharedSession[] = [];
+    for (const [folder, store] of this.stores) {
+      const recorder = fetched.get(folder);
+      for (const manifest of store.database.manifests()) {
+        const id = manifest.captureId;
+        out.push({ name: recorder ? id : shareKey(folder, id), captureId: id, harness: manifest.harness, startedAt: manifest.startedAt,
+          project: store.shared.project, sharedAt: store.shared.sharedAt, turns: turnsIn(store, id), store, ...(recorder ? { fetched: true, recorder } : {}) });
+      }
     }
-    const best = this.best(id)!;
-    const chosen = number ? copies.find(copy => copy.n === Number(number)) : copies.find(copy => copy.store === best);
-    if (!chosen) throw new Error(`${id} has no copy ~${number} here. Its copies: ${copies.map(copy => `~${copy.n}`).join(', ')}.`);
-    if (copies.length < 2) return { captureId: id, store: chosen.store };
-    const latest = copies.find(copy => copy.store === best)!;
-    const others = copies.filter(copy => copy !== chosen).map(copy => `~${copy.n} (${copy.records} records, ${this.origin(copy.store, fetched)})`);
-    return { captureId: id, store: chosen.store, copy: { as: `${id}~${chosen.n}`, lines: [
-      `copy ~${chosen.n} · ${chosen.records} records · ${chosen === latest ? 'the latest, which the plain ID opens' : `not the latest: the plain ID opens ~${latest.n}`} · also here: ${others.join(', ')}`] } };
+    // A fetched session's plain ID names it only when nothing else here goes by that ID.
+    const held = new Map<string, number>();
+    for (const id of [...own, ...out.filter(s => s.fetched).map(s => s.captureId)]) held.set(id, (held.get(id) ?? 0) + 1);
+    for (const s of out) if (s.fetched && held.get(s.captureId)! > 1) s.name = `${s.recorder}/${s.captureId}`;
+    return out;
   }
 
-  /** `ref` split into the session it names (here or in any copy) and its `~N`, if any. */
-  private resolve(captures: SessionStore, ref: string): { id: string; number?: string; own: boolean; fetched: Set<string> } | undefined {
-    const [, base, number] = /^(.*)~(\d+)$/.exec(ref) ?? [undefined, ref, undefined];
-    const fetched = this.fetchedIds();
-    const candidates: Named[] = [
-      ...captures.database.manifests().map(m => ({ captureId: m.captureId, harness: m.harness, startedAt: m.startedAt, origin: 'yours' })),
-      ...this.all.flatMap(store => store.database.manifests().map(m => ({ captureId: m.captureId, harness: m.harness, startedAt: m.startedAt, origin: this.origin(store, fetched) }))),
-    ];
-    const named = nameOne(base, candidates);
-    return named && { id: named.captureId, number, own: named.origin === 'yours', fetched };
+  /** The store that holds a session for commit evidence (policy 5.41): this project's own when the
+   * recorder is this one, a fetched copy when it is a teammate's. With no recorder (a record from
+   * before records named one), the one session here with that ID, own or fetched; none when there
+   * are several. Shares are never a commit's evidence. */
+  lookup(captures: SessionStore): Lookup {
+    const me = recorderIn(path.dirname(this.dir));
+    let held: SharedSession[] | undefined;
+    const fetched = () => held ??= this.sessions([]).filter(s => s.fetched);
+    return (id, recorder) => {
+      const own = captures.database.manifests().some(m => m.captureId === id) ? captures : undefined;
+      if (recorder) return recorder === me ? own : fetched().find(s => s.recorder === recorder && s.captureId === id)?.store;
+      const all = [...(own ? [own] : []), ...fetched().filter(s => s.captureId === id).map(s => s.store)];
+      return all.length === 1 ? all[0] : undefined;
+    };
   }
 
-  /** `wisdom import --remove`: take out the copies of a session imported by hand, or the one
-   * `~N` names. A copy a team fetch brought is not this command's: it goes when the team deletes
-   * the session, or a newer version replaces it (policy 5.39). Its number stays used. */
-  removeByHand(captures: SessionStore, ref: string): { captureId: string; removed: number[]; stays: number[] } {
-    const named = this.resolve(captures, ref);
-    if (!named) throw new Error(`No shared session matches "${ref}". wisdom glance lists them.`);
-    const { id, number, own, fetched } = named;
-    const copies = this.copies(id);
-    if (own && !copies.length) throw new Error(`${id} is recorded in this project, not imported: --remove takes out a teammate's copy, never your own recording.`);
-    const isFetched = (copy: { store: SharedStore }) => fetched.has(copy.store.shared.shareId);
-    const why = 'it came with wisdom team fetch for a commit, and goes when the team deletes the session or a newer version replaces it';
-    let chosen = copies.filter(copy => !isFetched(copy));
-    if (number) {
-      const copy = copies.find(c => c.n === Number(number));
-      if (!copy) throw new Error(`${id} has no copy ~${number} here. Its copies: ${copies.map(c => `~${c.n}`).join(', ')}.`);
-      if (isFetched(copy)) throw new Error(`~${number} of ${id} stays: ${why}.`);
-      chosen = [copy];
+  /** The session `ref` names (policy 5.41): this project's own by its ID; a share by its share ID; a
+   * teammate's session by its ID, or recorder/ID: its fetched copy, else the one share made from it.
+   * IDs take any start of 8 characters or more. Undefined when nothing matches; refused with the
+   * list when several do, never guessed. */
+  name(captures: SessionStore, ref: string): NamedSession | undefined {
+    if (/~\d+$/.test(ref)) throw new Error(`"${ref}": copy numbers are gone since Wisdom 0.8.1. A session shared with you is named by its share ID: wisdom glance lists them.`);
+    const me = recorderIn(path.dirname(this.dir));
+    const own = captures.database.manifests();
+    const shared = this.sessions(own.map(m => m.captureId));
+    const ownNamed = (m: typeof own[number]): NamedSession => ({ captureId: m.captureId, store: captures, kind: 'own', name: m.captureId });
+    const sharedNamed = (s: SharedSession): NamedSession => ({ captureId: s.captureId, store: s.store, kind: s.fetched ? 'fetched' : 'share', name: s.name, copy: copyNote(s) });
+    const pick = (found: NamedSession[], what: string): NamedSession | undefined => {
+      if (found.length > 1) throw new Error(choices(ref, what, found));
+      return found[0];
+    };
+    // Recorder/ID: a fetched session, or your own when the recorder is this project's.
+    const slash = ref.indexOf('/');
+    if (slash > 0) {
+      const [recorder, id] = [ref.slice(0, slash), ref.slice(slash + 1)];
+      if (recorder === me) return pick(own.filter(m => names(m.captureId, id)).map(ownNamed), 'sessions of yours');
+      return pick(shared.filter(s => s.fetched && s.recorder === recorder && names(s.captureId, id)).map(sharedNamed), 'fetched sessions');
     }
-    if (!chosen.length) throw new Error(`${id} has no copy imported by hand here. ${copies.map(c => `~${c.n}`).join(', ')} stay${copies.length === 1 ? 's' : ''}: ${why}.`);
-    for (const copy of chosen) this.dropSession(copy.store, id);
-    return { captureId: id, removed: chosen.map(c => c.n), stays: copies.filter(c => !chosen.includes(c)).map(c => c.n) };
+    // An exact name first: a session ID, a share ID.
+    const exactOwn = own.find(m => m.captureId === ref);
+    if (exactOwn) return ownNamed(exactOwn);
+    const exactShare = shared.filter(s => !s.fetched && s.name === ref);
+    if (exactShare.length) return pick(exactShare.map(sharedNamed), 'shares');
+    const ids = [...new Set([...own.map(m => m.captureId), ...shared.map(s => s.captureId)])];
+    const byId = ids.includes(ref) ? [ref] : ids.filter(id => names(id, ref));
+    const byShare = byId.includes(ref) ? [] : shared.filter(s => !s.fetched && names(s.name, ref));
+    if (byId.length + byShare.length > 1) {
+      const list = [...byId.map(id => describeId(id, own, shared)), ...byShare.map(s => `${s.name}  ${s.harness}  share of session ${s.captureId} from ${s.project}, shared ${minute(s.sharedAt)}`)];
+      throw new Error([`"${ref}" matches ${list.length} sessions; give more of the ID:`, ...list.map(line => `  ${line}`)].join('\n'));
+    }
+    if (byShare.length) return sharedNamed(byShare[0]);
+    const id = byId[0];
+    if (!id) return undefined;
+    const mine = own.find(m => m.captureId === id);
+    if (mine) return ownNamed(mine);
+    const fetched = shared.filter(s => s.fetched && s.captureId === id);
+    if (fetched.length) return pick(fetched.map(sharedNamed), 'fetched sessions, recorded on different machines');
+    return pick(shared.filter(s => !s.fetched && s.captureId === id).map(sharedNamed), 'shares of it');
+  }
+
+  /** `wisdom import --remove`: take out one share, named by its share ID, or by its session ID when
+   * only one share holds that session. A fetched session is not this command's: it goes when the
+   * team deletes it, or a newer version replaces it (policy 5.41). */
+  removeByHand(captures: SessionStore, ref: string): { share: string; captureId: string } {
+    // A session ID names its shares here, whatever a read of it would open (the fetched copy first).
+    const shares = this.sessions(captures.database.manifests().map(m => m.captureId)).filter(s => !s.fetched);
+    if (!shares.some(s => names(s.name, ref))) {
+      const ofSession = shares.filter(s => names(s.captureId, ref));
+      if (new Set(ofSession.map(s => s.captureId)).size === 1) {
+        if (ofSession.length > 1) throw new Error(choices(ref, 'shares of it', ofSession.map(s => ({ captureId: s.captureId, store: s.store, kind: 'share', name: s.name }))));
+        this.dropSession(ofSession[0].store as SharedStore, ofSession[0].captureId);
+        return { share: ofSession[0].name, captureId: ofSession[0].captureId };
+      }
+    }
+    const named = this.name(captures, ref);
+    if (!named) throw new Error(`No share matches "${ref}". wisdom glance lists them.`);
+    if (named.kind === 'own') throw new Error(`${named.captureId} is recorded in this project, not imported: --remove takes out a share, never your own recording.`);
+    if (named.kind === 'fetched') throw new Error(`${named.name} stays: it came with wisdom team fetch for a commit, and goes when the team deletes the session or a newer version replaces it.`);
+    this.dropSession(named.store as SharedStore, named.captureId);
+    return { share: named.name, captureId: named.captureId };
+  }
+
+  /** The shares made from this session: what a team delete leaves, each said by its share ID. */
+  sharesOf(id: string): string[] {
+    return this.sessions([]).filter(s => !s.fetched && s.captureId === id).map(s => s.name);
   }
 
   /** Take one session out of a copy: the whole copy when it holds only that session, else that
@@ -217,50 +235,23 @@ export class SharedLibrary {
     } finally { database.close(); }
     fs.rmSync(path.join(store.dataDir, id), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     this.stores.set(shareId, new SharedStore(store.dataDir));
-    delete this.numbers[id]?.copies[shareId];
-    this.saveNumbers();
-  }
-
-  /** Where a copy came from, as reads say it. */
-  private origin(store: SharedStore, fetched: Set<string>): string {
-    return fetched.has(store.shared.shareId) ? 'fetched for a commit' : `shared with you from ${store.shared.project}`;
-  }
-
-  /** The copies `wisdom team fetch` brought, as opposed to those imported by hand. */
-  private fetchedIds(): Set<string> {
-    try {
-      const imports = JSON.parse(fs.readFileSync(teamImportsFile(path.dirname(this.dir)), 'utf8')) as Record<string, { shareId?: unknown }>;
-      return new Set(Object.values(imports).map(entry => entry?.shareId).filter((id): id is string => typeof id === 'string'));
-    } catch { return new Set(); }
-  }
-
-  /** Each teammate's session here once, as its fullest copy shows it. */
-  sessions(): SharedSession[] {
-    const fetched = this.fetchedIds();
-    return [...new Set(this.all.flatMap(store => store.ids))].map(id => {
-      const store = this.best(id)!;
-      const { manifest } = store.get(id);
-      return { captureId: id, harness: manifest.harness, startedAt: manifest.startedAt, project: store.shared.project, sharedAt: store.shared.sharedAt,
-        turns: turnsIn(store, id), fetched: this.copies(id).every(copy => fetched.has(copy.store.shared.shareId)) };
-    });
   }
 
   /** Build a read-only store from a share file. The same file imported twice is one store.
    * `import` is a team fetch's: it keeps all it brings, as it owns its copies, replacing and
-   * deleting them itself (policy 5.39). `importByHand` (`wisdom import`, a file dropped into the
-   * folder): a session recorded in this project is not copied, nor one whose records a copy here
-   * already holds (the same, or an older export), so only what adds something gets a new number;
-   * no store when nothing was kept. */
+   * deleting them itself. `importByHand` (`wisdom import`, a file dropped into the folder) makes
+   * shares: every session in the file but this project's own, with no duplicate check (policy
+   * 5.41); no store when nothing was kept. The two never share a folder. */
   import(file: string): Imported & { store: SharedStore } { return this.add(file, false) as Imported & { store: SharedStore }; }
 
   importByHand(file: string): Imported { return this.add(file, true); }
 
   private add(file: string, byHand: boolean): Imported {
     const bytes = fs.readFileSync(file);
-    const shareId = hash(bytes).slice(0, 16);
+    const shareId = (byHand ? hash(Buffer.concat([Buffer.from('hand\n'), bytes])) : hash(bytes)).slice(0, 16);
     const existing = this.stores.get(shareId);
     if (existing) return { store: existing, added: false, header: (JSON.parse(fs.readFileSync(path.join(existing.dataDir, 'info.json'), 'utf8')) as StoreInfo).header,
-      sessions: existing.database.manifests().map(manifest => ({ captureId: manifest.captureId, harness: manifest.harness, state: 'here', copy: this.numbers[manifest.captureId]?.copies[shareId]?.n })) };
+      sessions: existing.database.manifests().map(manifest => ({ captureId: manifest.captureId, harness: manifest.harness, state: 'here', share: byHand ? shareKey(shareId, manifest.captureId) : undefined })) };
     const share = readShare(file);
     const ids = new Set(share.manifests.map(manifest => manifest.captureId));
     for (const id of ids) if (!safeId.test(id)) throw new Error(`${file} names a session with an unsafe ID: ${JSON.stringify(id)}.`);
@@ -270,23 +261,8 @@ export class SharedLibrary {
     if (share.records.some(({ captureId, record }) => !ids.has(captureId) || record.captureId !== captureId)) throw new Error(`${file} holds records for a session it does not describe.`);
 
     const own = byHand ? new Set(this.own()) : new Set<string>();
-    const sessions: ImportedSession[] = [];
-    const kept = new Map<string, string>();
-    for (const manifest of share.manifests) {
-      const id = manifest.captureId;
-      const records = new Set(share.records.filter(r => r.captureId === id).map(r => r.record.id));
-      const recordHash = recordsHash(records);
-      const outcome = (state: ImportedSession['state'], copy?: number) => sessions.push({ captureId: id, harness: manifest.harness, state, ...(copy ? { copy } : {}) });
-      if (own.has(id)) { outcome('yours'); continue; }
-      if (byHand) {
-        const same = this.copies(id).find(copy => this.numbers[id]?.copies[copy.store.shared.shareId]?.hash === recordHash);
-        if (same) { outcome('here', same.n); continue; }
-        const holder = this.copies(id).filter(copy => [...records].every(record => this.recordIds(copy.store, id).has(record))).pop();
-        if (holder) { outcome('older', holder.n); continue; }
-      }
-      kept.set(id, recordHash);
-      outcome('new');
-    }
+    const sessions: ImportedSession[] = share.manifests.map(manifest => ({ captureId: manifest.captureId, harness: manifest.harness, state: own.has(manifest.captureId) ? 'yours' : 'new' }));
+    const kept = new Set(sessions.filter(session => session.state === 'new').map(session => session.captureId));
     if (!kept.size && byHand) return { added: false, sessions, header: share.header };
 
     const target = path.join(this.dir, shareId);
@@ -312,10 +288,9 @@ export class SharedLibrary {
     const store = new SharedStore(target);
     this.stores.set(shareId, store);
     for (const session of sessions) if (session.state === 'new') {
-      session.copy = this.give(session.captureId, shareId, kept.get(session.captureId)!);
+      if (byHand) session.share = shareKey(shareId, session.captureId);
       session.turns = turnsIn(store, session.captureId);
     }
-    this.saveNumbers();
     return { store, added: true, sessions, header: share.header };
   }
 
@@ -337,23 +312,15 @@ export class SharedLibrary {
     }
   }
 
-  /** Take one teammate's copy out (a newer version replaced it, or the team deleted it). True
-   * once its folder is gone. It is listed in `removing.json` first, so a removal cut short (a
-   * file held open for a moment, a killed daemon) is finished later, never forgotten. Copies
-   * imported by hand are never passed here. Its numbers stay used, unless `forget` (the team
-   * deleted the session): then a session left with no copy here leaves no trace, its numbering too. */
-  remove(shareId: string, { forget = false } = {}): boolean {
+  /** Take one copy's folder out (a fetched copy a newer version replaced or the team deleted, or a
+   * share removed by hand). True once its folder is gone. It is listed in `removing.json` first,
+   * so a removal cut short (a file held open for a moment, a killed daemon) is finished later,
+   * never forgotten. */
+  remove(shareId: string): boolean {
     if (!SHARE_ID.test(shareId)) return false;
     const store = this.stores.get(shareId);
     store?.database.close();
     this.stores.delete(shareId);
-    let renumbered = false;
-    for (const [id, entry] of Object.entries(this.numbers)) if (entry.copies[shareId]) {
-      delete entry.copies[shareId];
-      if (forget && !Object.keys(entry.copies).length) delete this.numbers[id];
-      renumbered = true;
-    }
-    if (renumbered) this.saveNumbers();
     this.setPending(shareId, true);
     return this.deleteFolder(shareId);
   }
@@ -403,25 +370,52 @@ export class SharedLibrary {
   close(): void { for (const store of this.all) store.database.close(); }
 }
 
-/** A ledger read goes to whichever store holds the session: this project's own first, then
- * shared copies. `latest` and the plain session list belong to this project.
+/** How a read introduces a share or a fetched session, under the shared copy's own lines. `as` is
+ * what its continue requests send, so paging stays on it. */
+function copyNote(s: SharedSession): CopyNote {
+  return s.fetched
+    ? { as: s.name, lines: [`fetched for a commit · the team's copy of ${s.recorder ? `recorder ${s.recorder.slice(0, 8)}'s` : 'a teammate\'s'} session, read-only: read through its commits; never cloned, handed off from or removed by hand`] }
+    : { as: s.name, lines: [`share ${s.name} · session ${s.captureId} · yours: clone or hand off from it; remove it with wisdom import --remove ${s.name}`] };
+}
+
+const minute = (iso: string) => `${iso.slice(0, 16).replace('T', ' ')}Z`;
+
+/** One line per session an ID fits, for an error that lists them. */
+function describeId(id: string, own: { captureId: string; harness: string; startedAt: string }[], shared: SharedSession[]): string {
+  const mine = own.find(m => m.captureId === id);
+  if (mine) return `${id}  ${mine.harness}  ${minute(mine.startedAt)}  yours`;
+  const fetched = shared.filter(s => s.fetched && s.captureId === id);
+  const s = fetched[0] ?? shared.find(x => x.captureId === id)!;
+  return `${id}  ${s.harness}  ${minute(s.startedAt)}  ${fetched.length ? 'fetched for a commit' : 'shared with you'}`;
+}
+
+/** The error for a name that fits several: each by the name that opens it. */
+function choices(ref: string, what: string, found: NamedSession[]): string {
+  return [`"${ref}" fits ${found.length} ${what}; name one:`, ...[...found].sort((a, b) => a.name.localeCompare(b.name)).map(n => `  ${n.name}${n.kind === 'share' ? `  share of session ${n.captureId}` : n.kind === 'fetched' ? '  fetched for a commit' : ''}`)].join('\n');
+}
+
+/** A ledger read goes to whichever store holds the session: this project's own, a share, or a
+ * fetched copy, by name (policy 5.41). `latest` and the plain session list belong to this project.
  */
 export async function readLedger(captures: Captures, library: SharedLibrary, input: unknown): Promise<string> {
   const ref = (input as { capture?: unknown })?.capture;
   const named = typeof ref === 'string' && ref !== 'latest' ? library.name(captures, ref) : undefined;
-  // A commit's steps can be in this project's sessions or in teammates' fetched copies.
-  const stores = (id: string) => captures.database.manifests().some(m => m.captureId === id) ? captures : library.best(id);
+  // A commit's steps can be in this project's sessions or in teammates' fetched copies, each found by its recorder.
+  const lookup = library.lookup(captures);
   if (named && named.store !== captures) return ledger(named.store, { ...(input as object), capture: named.captureId }, [], undefined, named.copy);
+  const request = named ? { ...(input as object), capture: named.captureId } : input;
   // A search builds its index first, letting other requests in between sessions.
-  await prepareSearch(captures, input, library.sessions(), stores);
-  return ledger(captures, input, library.sessions(), stores);
+  const shared = library.sessions(captures.database.manifests().map(m => m.captureId));
+  await prepareSearch(captures, request, shared);
+  return ledger(captures, request, shared, lookup);
 }
 
 /** A dashboard read, routed the same way. Exports stay with this project's own sessions. */
 export function readView(captures: Captures, library: SharedLibrary, request: ViewRequest): unknown {
-  // Each session once, from its fullest copy; `fetched` ones the dashboard leaves out of its list.
-  if (request.view === 'shared') return { sessions: library.sessions().flatMap(session => sharedSessions(library.best(session.captureId)!)
-    .filter(row => (row as { captureId: string }).captureId === session.captureId).map(row => ({ ...row, fetched: session.fetched }))) };
+  // Each share once, under its share ID; fetched sessions, which the dashboard leaves out of its list, under their names.
+  if (request.view === 'shared') return { sessions: library.sessions(captures.database.manifests().map(m => m.captureId)).flatMap(session =>
+    sharedSessions(session.store as SharedStore).filter(row => (row as { captureId: string }).captureId === session.captureId)
+      .map(row => ({ ...row, captureId: session.name, sessionId: session.captureId, ...(session.fetched ? { fetched: true } : {}) }))) };
   const ref = 'captureId' in request ? request.captureId : request.view === 'transcript' || request.view === 'markdown' ? request.capture : undefined;
   const named = ref ? library.name(captures, ref) : undefined;
   if (!named) return view(captures, request);

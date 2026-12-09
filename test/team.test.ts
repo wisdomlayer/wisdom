@@ -201,15 +201,32 @@ test('team mode: every commit gets its link line, a model writes the guide after
     fs.writeFileSync(policyFile, stringify({ ...parse(fs.readFileSync(policyFile, 'utf8')), retentionDays: 30 }));
     assert.deepEqual(prune(daemon.captures, undefined, Date.now() + 90 * 86_400_000), []);
 
-    // Deleted for the team: Bob's copy goes, his read says so, and CI notices.
+    // Issue 49: Bob imports by hand the very file his fetch brought. It is a share of its own, listed,
+    // beside the fetched copy, which stays out of the list.
+    const fetchedFolder = fs.readdirSync(path.join(bob.data, 'shared'), { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name);
+    assert.equal(fetchedFolder.length, 1);
+    const handFile = path.join(root, 'from-alice.wisdom-share');
+    fs.copyFileSync(path.join(bob.data, 'shared', fetchedFolder[0], 'share.wisdom-share'), handFile);
+    const handImport = await call(bobDaemon.connection, '/import', { file: handFile });
+    assert.deepEqual(handImport.sessions.map((s: any) => [s.captureId, s.state]), [['alice-session-1', 'new']]);
+    const share = handImport.sessions[0].share;
+    assert.match(share, /^[a-f0-9]{8}$/);
+    const bobList = (await call(bobDaemon.connection, '/ledger', { glance: true })).text;
+    assert.match(bobList, new RegExp(`^${share}  pi  .*  session alice-session-1  from `, 'm'));
+    assert.match(bobList, /^fetched for commits · 1 teammate's session, not listed/m);
+
+    // Deleted for the team: Bob's copy goes, his read says so, and CI notices. His share stays, and he is told.
     const deleted = await call(daemon.connection, '/team', { action: 'delete', session: id });
     assert.match(deleted.key, /^[a-f0-9-]{36}\/alice-session-1$/);
     // Bob's fetch brings what his own branches reach (policy 5.22), so he updates main first.
     bob.git('fetch', '-q', 'origin', 'main:main');
     const firstFetch = await call(bobDaemon.connection, '/team', { action: 'fetch' });
     assert.deepEqual([firstFetch.removed, firstFetch.notRemoved], [[deleted.key], 0]);
-    assert.deepEqual(fs.readdirSync(path.join(bob.data, 'shared'), { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name), [], 'the copy\'s folder is gone, not only hidden');
-    assert(!fs.readFileSync(path.join(bob.data, 'shared', 'copies.json'), 'utf8').includes('alice-session-1'), 'nor is its numbering');
+    assert.deepEqual(firstFetch.sharesKept, [{ session: 'alice-session-1', share }]);
+    const left = fs.readdirSync(path.join(bob.data, 'shared'), { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name);
+    assert(!left.includes(fetchedFolder[0]), 'the fetched copy\'s folder is gone, not only hidden');
+    assert.equal(left.length, 1, 'the share stays');
+    assert.match((await call(bobDaemon.connection, '/ledger', { glance: true, capture: share })).text, /^session alice-session-1 /m);
     // A second fetch has nothing left to remove, and says so.
     const secondFetch = await call(bobDaemon.connection, '/team', { action: 'fetch' });
     assert.deepEqual([secondFetch.removed, secondFetch.notRemoved], [[], 0]);

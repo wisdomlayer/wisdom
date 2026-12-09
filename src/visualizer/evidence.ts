@@ -16,11 +16,12 @@ import { listRefs, readFile, refSafe } from '../team/gitrefs.js';
 import { FETCHED, readDeleted } from '../team/team.js';
 import { checkGuide } from '../team/guides.js';
 import { checkStep } from '../read/discovery.js';
+import { forRecord, type Lookup } from '../storage/store.js';
 import { conversation } from '../read/conversation.js';
 import { EvidenceReader } from '../storage/evidence.js';
 import { SharedLibrary } from '../share/shared.js';
-import type { SessionStore } from '../storage/store.js';
 import type { LedgerRecord } from '../core/schema.js';
+import type { SessionStore } from '../storage/store.js';
 import type { Evidence } from './build.js';
 
 /** The user's own inputs, in recorded order: the ledger's turns (t1, t2, ...). */
@@ -38,12 +39,13 @@ function promptText(store: SessionStore, record: LedgerRecord): string {
 }
 const when = (record: LedgerRecord) => record.sourceTimestamp ?? record.observedAt;
 
-/** `version`: a session's version when known (a team session's ref), so unchanged turns are reused. */
-export function storeEvidence(stores: (id: string) => SessionStore | undefined, ids: () => string[], version?: (id: string) => string | undefined): Evidence {
-  const has = (id: string) => { const store = stores(id); if (!store) return undefined; try { store.get(id); return store; } catch { return undefined; } };
+/** `lookup` finds a session by its ID and recorder (policy 5.41). `version`: a session's version
+ * when known (a team session's ref), so unchanged turns are reused. */
+export function storeEvidence(lookup: Lookup, ids: () => string[], version?: (id: string, recorder?: string) => string | undefined): Evidence {
+  const has = (id: string, recorder?: string) => { const store = lookup(id, recorder); if (!store) return undefined; try { store.get(id); return store; } catch { return undefined; } };
   return {
-    session(id) {
-      const store = has(id);
+    session(id, recorder) {
+      const store = has(id, recorder);
       if (!store) return undefined;
       const manifest = store.get(id).manifest;
       const turns = turnRecords(store, id);
@@ -52,10 +54,10 @@ export function storeEvidence(stores: (id: string) => SessionStore | undefined, 
       return { harness: manifest.harness, title, turns: turns.length, lastActiveAt: manifest.endedAt ?? (last ? when(last) : manifest.startedAt) };
     },
     ...(version ? { version } : {}),
-    step: step => checkStep(stores, step),
-    guide: (text, record) => checkGuide(text, record, stores, ids),
-    turns(id) {
-      const store = has(id);
+    step: (step, record) => checkStep(forRecord(lookup, record), step),
+    guide: (text, record) => checkGuide(text, record, lookup, ids),
+    turns(id, recorder) {
+      const store = has(id, recorder);
       if (!store) return [];
       return turnRecords(store, id).map((record, k) => ({
         turn: k + 1, at: when(record), request: promptText(store, record),
@@ -69,11 +71,21 @@ export function storeEvidence(stores: (id: string) => SessionStore | undefined, 
  * reused between builds: the same share file is imported once, and a version no longer fetched is
  * removed). Deleted sessions are skipped. Its own cache, never the daemon's `.wisdom/shared/`:
  * opening that library finishes the daemon's removals. `close` when done. */
-export function remoteSessions(project: string, dir: string): { stores: (id: string) => SessionStore | undefined; ids: () => string[];
-  keys: Map<string, string>; version: (id: string) => string | undefined; close: () => void } {
+export interface RemoteSessions {
+  /** A session by its ID and recorder; with no recorder (an older record), the one fetched session with that ID. */
+  stores: Lookup;
+  /** Every fetched session with this ID, whoever recorded it. */
+  all: (id: string) => SessionStore[];
+  ids: () => string[];
+  version: (id: string, recorder?: string) => string | undefined;
+  close: () => void;
+}
+
+export function remoteSessions(project: string, dir: string): RemoteSessions {
   const library = new SharedLibrary(dir);
   const deleted = new Set(readDeleted(project).map(d => d.key));
-  const byId = new Map<string, SessionStore>(), keys = new Map<string, string>(), versions = new Map<string, string>();
+  // Keyed by recorder and session ID: two recorders' sessions under one ID stay apart (policy 5.41).
+  const held: { recorder: string; id: string; store: SessionStore; version: string }[] = [];
   const used = new Set<string>();
   for (const [ref, sha] of listRefs(project, FETCHED)) {
     const key = ref.slice(FETCHED.length);
@@ -86,11 +98,17 @@ export function remoteSessions(project: string, dir: string): { stores: (id: str
       fs.writeFileSync(file, bytes);
       const { store } = library.import(file);
       used.add(store.shared.shareId);
-      for (const id of store.ids) { byId.set(id, store); keys.set(id, key); versions.set(id, sha); }
+      const recorder = key.split('/')[0];
+      for (const id of store.ids) held.push({ recorder, id, store, version: sha });
     } catch (error) {
       console.error(`Could not read the session ${key}: ${error instanceof Error ? error.message : error}`);
     } finally { fs.rmSync(temp, { recursive: true, force: true }); }
   }
   for (const store of library.all) if (!used.has(store.shared.shareId)) library.remove(store.shared.shareId);
-  return { stores: id => byId.get(id), ids: () => [...byId.keys()], keys, version: id => versions.get(id), close: () => library.close() };
+  const find = (id: string, recorder?: string) => {
+    const matching = held.filter(h => h.id === id && (!recorder || h.recorder === recorder));
+    return matching.length === 1 ? matching[0] : undefined;
+  };
+  return { stores: (id, recorder) => find(id, recorder)?.store, all: id => held.filter(h => h.id === id).map(h => h.store),
+    ids: () => [...new Set(held.map(h => h.id))], version: (id, recorder) => find(id, recorder)?.version, close: () => library.close() };
 }

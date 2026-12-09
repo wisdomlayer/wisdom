@@ -133,11 +133,11 @@ you push it: a plain guide is [final once pushed](#a-pushed-guide-is-final) too.
 | `wisdom glance --commit <commit>` | A commit's pieces, the steps that made them, and its guide. |
 | `wisdom team check --range A..B` | For CI: needs no data folder. Exit code 1 when a commit needs attention. In GitHub Actions, also a check run on the pull request, and the job's summary. |
 | `wisdom team push` | Sends now what your next `git push` would send: your links, sessions and records. |
-| `wisdom team fetch` | Brings here, read-only, the records and links of the commits your own branches reach, and the teammates' sessions those records name; applies the whole deletion list. |
+| `wisdom team fetch` | Brings here, read-only, the records and links of the commits your own branches reach, and the teammates' sessions those records name (each known by its recorder and session ID, so two machines' sessions under one ID never mix); applies the whole deletion list. It never touches a share you imported by hand: when the team deletes a session you hold a share of, it says the share stays and how to remove it ([shares](usage.md#reading-a-shared-session)). |
 | `wisdom team sync on\|off` | Whether `git fetch` and `git pull` also bring the team's commit links and records. On adds two lines to the remote's fetch list in `.git/config`; off takes out exactly those. `wisdom connect` asks (recommended: yes); `wisdom disconnect` undoes it. With no argument it says whether it is on. It brings records, not sessions: until `wisdom team fetch`, `glance --commit` marks a teammate's step `(not fetched)`, and [Commits on your machine](usage.md#commits-on-this-machine) shows that session as *not fetched*. |
 | `wisdom team relink --range A..B` | Links each commit in the range that has neither a record nor a link, from the merged pull request GitHub says made it, or else by its patch-id. Run by the [CI job](#ci) after each merge; anyone can run it later. Needs no data folder. |
 | `wisdom team relink --commit-map FILE` | After `git filter-repo`: links each rewritten commit from filter-repo's own `.git/filter-repo/commit-map`. |
-| `wisdom team delete <session>` | Removes a pushed session for everyone and adds it to the deletion list, so no clone pushes it back. Your own recording stays. With the team's dashboard and `gh`, it rebuilds the dashboard at once. |
+| `wisdom team delete <session>` | Removes a pushed session for everyone and adds it to the deletion list, so no clone pushes it back. Your own recording stays, and so do shares teammates imported by hand. With the team's dashboard and `gh`, it rebuilds the dashboard at once. |
 | `wisdom team prune` | Removes pushed sessions older than `retentionDays`. |
 | `wisdom commits deploy` | Sets up [the team's Commits dashboard](#commits-for-your-team): Vercel, the GitHub sign-in app, the CI file. `--public`: no sign-in, on purpose. Run again to fix the setup. |
 | `wisdom commits build` | For CI: the dashboard from the remote, ready to deploy. Needs no data folder. |
@@ -556,7 +556,7 @@ jobs:
         with: { fetch-depth: 0 }
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
-      - run: npm install -g @wisdomlayer/wisdom@0.8.0
+      - run: npm install -g @wisdomlayer/wisdom@0.8.1
       - run: wisdom team check --range origin/${{ github.base_ref }}..HEAD
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -588,7 +588,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
       # Pinned: npm's latest may be an older Wisdom without relink. Update it with the team's.
-      - run: npm install -g @wisdomlayer/wisdom@0.8.0
+      - run: npm install -g @wisdomlayer/wisdom@0.8.1
       - run: wisdom team relink --range "${{ github.event.before }}..${{ github.sha }}"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -11,7 +11,11 @@ import { call } from '../src/service/client.js';
 import { startDaemon, type Connection } from '../src/service/daemon.js';
 import { chooseSource, type HandoffSession } from '../src/sessions/handoff.js';
 import { draftShare, writeShare } from '../src/share/share.js';
-import { SharedLibrary } from '../src/share/shared.js';
+import { SharedLibrary, shareKey } from '../src/share/shared.js';
+import { forRecord } from '../src/storage/store.js';
+import { planClone } from '../src/sessions/clone.js';
+import { storeEvidence } from '../src/visualizer/evidence.js';
+import { renderRecord } from '../src/read/discovery.js';
 import { marker } from '../src/core/paths.js';
 
 const bin = fileURLToPath(new URL('../src/bin.js', import.meta.url));
@@ -55,13 +59,20 @@ test('a teammate imports a shared file and reads it like their own, labelled and
     assert.equal(imported.added, true);
     assert.deepEqual(imported.sessions.map((s: any) => [s.captureId, s.turns]), [['sent-session', 1]]);
     assert.equal(imported.shared.project, path.basename(sender.root));
+    const share = imported.sessions[0].share;
+    assert.match(share, /^[a-f0-9]{8}$/);
 
     const list = await glance(c);
-    assert.match(list, /^shared with you · 1, read-only$/m);
-    assert.match(list, new RegExp(`^sent-session  claude-code  .+  1 turn  from ${path.basename(sender.root)}, shared `, 'm'));
+    assert.match(list, /^shared with you · 1 share, read-only, each named by its share ID$/m);
+    assert.match(list, new RegExp(`^${share}  claude-code  .+  1 turn  session sent-session  from ${path.basename(sender.root)}, shared `, 'm'));
 
+    // Opened by its share ID, or by its session ID while it is the one share of that session.
+    for (const name of [share, 'sent-session']) {
+      const header = await glance(c, name);
+      assert.match(header, new RegExp(`^shared copy from ${path.basename(sender.root)}, shared .+ · read-only, as recorded on the sender's machine$`, 'm'));
+      assert.match(header, new RegExp(`^share ${share} · session sent-session · yours: clone or hand off from it; remove it with wisdom import --remove ${share}$`, 'm'));
+    }
     const header = await glance(c, 'sent-session');
-    assert.match(header, new RegExp(`^shared copy from ${path.basename(sender.root)}, shared .+ · read-only, as recorded on the sender's machine$`, 'm'));
     assert.match(header, /^redacted by sender ×1$/m);
     assert.doesNotMatch(header, /resume with/);
     const turn = (await call(c, '/ledger', { capture: 'sent-session', open: 't1' })).text;
@@ -70,12 +81,14 @@ test('a teammate imports a shared file and reads it like their own, labelled and
 
     const { sessions } = await call(c, '/view', { view: 'shared' });
     assert.equal(sessions[0].shared.project, path.basename(sender.root));
+    assert.deepEqual([sessions[0].captureId, sessions[0].sessionId], [share, 'sent-session'], 'Usage lists a share by its share ID');
     assert.equal(sessions[0].resume, undefined, 'a shared session has no resume command');
     const events = await call(c, '/view', { view: 'capture', captureId: 'sent-session' });
     assert(events.events.some((e: any) => e.type === 'tool_finished' && e.isError));
 
     const again = await call(c, '/import', { file });
-    assert.equal(again.added, false, 'the same file imported twice is one copy');
+    assert.equal(again.added, false, 'the same file imported twice is one share');
+    assert.equal(again.sessions[0].share, share);
     assert.equal(fs.readdirSync(path.join(receiver.data, 'shared'), { withFileTypes: true }).filter(e => e.isDirectory()).length, 1);
   } finally { await cleanup(daemon, senderDaemon, receiver, sender); }
 });
@@ -87,14 +100,16 @@ test('wisdom import says what it imported, and that it is read-only', async () =
   try {
     // The daemon runs in this process, so the CLI must not block its event loop.
     const run = () => new Promise<string>(resolve => execFile(process.execPath, [bin, 'import', file], { cwd: receiver.root }, (e, out, err) => resolve(e ? err : out)));
-    assert.equal(await run(), [
-      `Imported 1 shared session from ${path.basename(sender.root)}, shared ${/shared (\S+ \S+Z)/.exec(await glance(daemon.connection, 'sent-session'))?.[1] ?? ''}:`,
-      '  sent-session  claude-code  1 turn, copy ~1',
+    const out = await run();
+    const share = /^ {2}([a-f0-9]{8}) /m.exec(out)?.[1] ?? '';
+    assert.equal(out, [
+      `Shared with you from ${path.basename(sender.root)}, shared ${/shared (\S+ \S+Z)/.exec(await glance(daemon.connection, 'sent-session'))?.[1] ?? ''}, 1 share, each named by its share ID:`,
+      `  ${share}  claude-code  1 turn, session sent-session`,
       'The sender redacted 1 value.',
-      "Read-only, as recorded on the sender's machine. Read it with: wisdom glance sent-session",
+      `Read-only, as recorded on the sender's machine. Read it with: wisdom glance ${share} · remove it with: wisdom import --remove ${share}`,
       '',
     ].join('\n'));
-    assert.match(await run(), /^Nothing new from .+:\n {2}sent-session {2}claude-code {2}already here as ~1\n/);
+    assert.match(await run(), new RegExp(`^Nothing new from .+:\\n {2}${share} {2}claude-code {2}already here: this file was imported before, session sent-session\\n`));
   } finally { await cleanup(daemon, senderDaemon, receiver, sender); }
 });
 
@@ -108,7 +123,7 @@ test('shared copies survive a daemon restart, and a cut-off import is never read
     fs.writeFileSync(path.join(receiver.data, 'shared', 'half.importing', 'info.json'), '{}');
     await daemon.close();
     daemon = await startDaemon(receiver.data, 0);
-    assert.match(await glance(daemon.connection), /^shared with you · 1, read-only$/m);
+    assert.match(await glance(daemon.connection), /^shared with you · 1 share, read-only/m);
   } finally { await cleanup(daemon, senderDaemon, receiver, sender); }
 });
 
@@ -226,238 +241,242 @@ test('handoff reads a shared session only when named, and never resumes one', as
   const receiver = project('handoff-shared');
   const daemon = await startDaemon(receiver.data, 0);
   try {
-    await call(daemon.connection, '/import', { file });
+    const { sessions: [{ share }] } = await call(daemon.connection, '/import', { file });
     // The daemon runs in this process, so the CLI must not block its event loop.
     const stderr = await new Promise<string>(resolve => execFile(process.execPath, [bin, 'handoff', 'sent-session'], { cwd: receiver.root }, (_e, _o, err) => resolve(err)));
-    assert.match(stderr, /^A shared session is read-only, so it cannot be resumed\. Start a new one that reads it: wisdom handoff claude\|codex\|pi --source sent-session/);
+    assert.match(stderr, new RegExp(`^A shared session is read-only, so it cannot be resumed\\. Start a new one that reads it: wisdom handoff claude\\|codex\\|pi --source ${share}`));
   } finally { await cleanup(daemon, senderDaemon, receiver, sender); }
 });
 
-test('a short ID names one session across your own and every copy; two copies of one session open the fuller one', async () => {
-  // Two exports of one session (issue 46): the second, made after another turn, holds more records.
-  const sender = project('two-exports');
-  const senderDaemon = await startDaemon(sender.data, 0);
-  const receiver = project('names');
-  const daemon = await startDaemon(receiver.data, 0);
-  try {
-    const say = (c: Connection, root: string, sessionId: string, text: string) => call(c, '/observe', { harness: 'claude-code', cwd: root,
-      observation: { observationId: randomUUID(), sessionId, type: 'input', data: { text } } });
-    const exportTo = async (name: string) => {
-      const draft = await draftShare(senderDaemon.connection, ['01a25045-shared']);
-      const out = path.join(sender.root, name);
+/** A sender's project, the sessions it records, and its exports. */
+async function sending(name: string) {
+  const place = project(name);
+  const daemon = await startDaemon(place.data, 0);
+  let n = 0;
+  return {
+    place, daemon,
+    say: (sessionId: string, text: string) => call(daemon.connection, '/observe', { harness: 'claude-code', cwd: place.root,
+      observation: { observationId: randomUUID(), sessionId, type: 'input', data: { text } } }),
+    exportNow: async (ids: string[]) => {
+      const draft = await draftShare(daemon.connection, ids);
+      const out = path.join(place.root, `${++n}.wisdom-share`);
       writeShare(draft, draft.findings, out);
       return out;
-    };
-    await say(senderDaemon.connection, sender.root, '01a25045-shared', 'First request.');
-    const first = await exportTo('first.wisdom-share');
-    await say(senderDaemon.connection, sender.root, '01a25045-shared', 'Second request.');
-    const second = await exportTo('second.wisdom-share');
-    const c = daemon.connection;
-    await call(c, '/import', { file: second });
-    await call(c, '/import', { file: first });
+    },
+  };
+}
+const folders = (data: string) => fs.existsSync(path.join(data, 'shared'))
+  ? fs.readdirSync(path.join(data, 'shared'), { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name).sort() : [];
+/** Mark folders as a team fetch's, as `team-imports.json` does: recorder/session → folder. */
+const markFetched = (data: string, entries: Record<string, string>) => fs.writeFileSync(path.join(data, 'team-imports.json'),
+  JSON.stringify(Object.fromEntries(Object.entries(entries).map(([key, shareId]) => [key, { commit: 'c', shareId }]))));
+/** Import as a team fetch does, into the library the daemon opens next. */
+function fetchInto(data: string, file: string): string {
+  const library = new SharedLibrary(path.join(data, 'shared'));
+  try { return library.import(file).store.shared.shareId; } finally { library.close(); }
+}
 
-    // Both copies hold one ID, so its start names one session, read from the copy with more records.
-    assert.match(await glance(c, '01a25045-s'), /^session 01a25045-shared .*\n(?:.*\n)*.*2 turns/);
-    assert.match(await glance(c, '01a25045-shared'), /2 turns/);
+test('every import by hand is a share of its own: one session twice is two shares, one file twice is one (issue 49)', async () => {
+  const from = await sending('shares');
+  const receiver = project('shares-in');
+  let daemon = await startDaemon(receiver.data, 0);
+  try {
+    await from.say('s-1', 'One.');
+    const one = await from.exportNow(['s-1']);
+    await from.say('s-1', 'Two.');
+    const two = await from.exportNow(['s-1']);
+    let c = daemon.connection;
+    const shareOf = async (file: string) => (await call(c, '/import', { file })).sessions[0];
+    const first = await shareOf(one);
+    assert.equal(first.state, 'new');
+    const again = await shareOf(one);
+    assert.deepEqual([again.state, again.share], ['here', first.share], 'the same file read twice is the same share');
+    const renamed = path.join(from.place.root, 'renamed.wisdom-share');
+    fs.copyFileSync(one, renamed);
+    assert.equal((await shareOf(renamed)).share, first.share, 'its name does not matter, its bytes do');
+    const second = await shareOf(two);
+    assert.equal(second.state, 'new');
+    assert.notEqual(second.share, first.share);
 
-    // A session of your own starting the same way (UUID v7 IDs share their first 8 characters
-    // within a minute): the short form is refused, with each session and where it comes from.
-    await say(c, receiver.root, '01a25045-mine', 'My own request.');
-    const from = path.basename(sender.root);
-    await assert.rejects(glance(c, '01a25045'), (error: Error) => {
-      const lines = error.message.split('\n');
-      assert.equal(lines[0], '"01a25045" matches 2 sessions; give more of the ID:');
-      assert.match(error.message, /^ {2}01a25045-mine {2}claude-code {2}\S+ \S+Z {2}yours$/m);
-      assert.match(error.message, new RegExp(`^  01a25045-shared  claude-code  \\S+ \\S+Z  shared with you from ${from}$`, 'm'));
+    // Both are listed, each by its share ID, with the session it holds.
+    const list = await glance(c);
+    assert.match(list, /^shared with you · 2 shares, read-only, each named by its share ID$/m);
+    for (const share of [first.share, second.share]) assert.match(list, new RegExp(`^${share}  claude-code  .*  session s-1  from `, 'm'));
+    assert.match(await glance(c, first.share), /1 turn/);
+    assert.match(await glance(c, second.share), /2 turns/);
+    // Paging stays on the share it started on.
+    assert.match((await call(c, '/ledger', { capture: first.share, open: 't1' })).text, /^t1 · session s-1 /m);
+    // The session ID fits both: listed, never guessed.
+    await assert.rejects(glance(c, 's-1'), (error: Error) => {
+      assert.match(error.message, /^"s-1" fits 2 shares of it; name one:$/m);
+      for (const share of [first.share, second.share]) assert.match(error.message, new RegExp(`^ {2}${share} {2}share of session s-1$`, 'm'));
       return true;
     });
-    // Never guessed: not even your own wins a short form another session also fits.
-    await assert.rejects(call(c, '/view', { view: 'capture', captureId: '01a25045' }), /matches 2 sessions/);
-    assert.match(await glance(c, '01a25045-m'), /^session 01a25045-mine /);
 
-    // A copy team fetch brought says so.
-    const shareIds = fs.readdirSync(path.join(receiver.data, 'shared'), { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name);
-    fs.writeFileSync(path.join(receiver.data, 'team-imports.json'), JSON.stringify(Object.fromEntries(shareIds.map((shareId, i) => [`t/${i}`, { commit: 'c', shareId }]))));
-    await assert.rejects(glance(c, '01a25045'), /^ {2}01a25045-shared {2}claude-code {2}\S+ \S+Z {2}fetched for a commit$/m);
-  } finally { await cleanup(daemon, senderDaemon, receiver, sender); }
+    // A team fetch brings the same file. The fetched copy is the team's, out of the list; the shares stay listed.
+    await daemon.close();
+    const fetched = fetchInto(receiver.data, two);
+    markFetched(receiver.data, { 'teammate/s-1': fetched });
+    daemon = await startDaemon(receiver.data, 0);
+    c = daemon.connection;
+    assert.equal(folders(receiver.data).length, 3, 'two shares and the fetched copy, never one folder for two');
+    const after = await glance(c);
+    assert.match(after, /^shared with you · 2 shares, /m);
+    assert.match(after, /^fetched for commits · 1 teammate's session, not listed/m);
+    assert.match(await glance(c, 's-1'), /^fetched for a commit · the team's copy of recorder teammate's session, read-only/m, 'the session ID opens the fetched copy');
+    // Issue 49: importing by hand what a fetch brought makes a share, listed.
+    await from.say('s-1', 'Three.');
+    const third = await shareOf(await from.exportNow(['s-1']));
+    assert.equal(third.state, 'new');
+    assert.match(await glance(c), /^shared with you · 3 shares, /m);
+  } finally { await cleanup(daemon, from.daemon, receiver, from.place); }
 });
 
-test('each copy of a session is numbered by its records: the same is here, an older one adds nothing, a number is never reused', async () => {
-  const sender = project('versions');
-  const senderDaemon = await startDaemon(sender.data, 0);
-  const receiver = project('versions-in');
-  const dir = path.join(receiver.data, 'shared');
-  const libraries: SharedLibrary[] = [];
-  const open = () => { const library = new SharedLibrary(dir); libraries.push(library); return library; };
-  try {
-    const say = (text: string) => call(senderDaemon.connection, '/observe', { harness: 'claude-code', cwd: sender.root,
-      observation: { observationId: randomUUID(), sessionId: 's-1', type: 'input', data: { text } } });
-    let n = 0;
-    const exportNow = async () => {
-      const draft = await draftShare(senderDaemon.connection, ['s-1']);
-      const out = path.join(sender.root, `${++n}.wisdom-share`);
-      writeShare(draft, draft.findings, out);
-      return out;
-    };
-    const states = (result: { sessions: { state: string; copy?: number }[] }) => result.sessions.map(s => `${s.state}${s.copy ? ` ~${s.copy}` : ''}`).join();
-    await say('One.');
-    const one = await exportNow();
-    await new Promise(resolve => setTimeout(resolve, 5));
-    const oneAgain = await exportNow();
-    assert(!fs.readFileSync(one).equals(fs.readFileSync(oneAgain)), 'two exports of an unchanged session differ in bytes');
-    await say('Two.');
-    const two = await exportNow();
-
-    let library = open();
-    assert.equal(states(library.importByHand(one)), 'new ~1');
-    assert.equal(states(library.importByHand(oneAgain)), 'here ~1', 'the same records are the same copy');
-    assert.equal(states(library.importByHand(two)), 'new ~2');
-    // A team fetch keeps what it brings, even records a copy here already holds; reads open the fuller copy.
-    const fetched = library.import(oneAgain);
-    assert.equal(states(fetched), 'new ~3');
-    assert.deepEqual(library.copies('s-1').map(c => [c.n, c.records > 1]), [[1, true], [2, true], [3, true]]);
-    assert.equal(library.best('s-1'), library.copies('s-1')[1].store);
-    // A removed copy's number is never given again.
-    assert(library.remove(fetched.store.shared.shareId));
-    await say('Three.');
-    assert.equal(states(library.importByHand(await exportNow())), 'new ~4');
-
-    // Numbers survive a restart; copies from before numbers get them in the order they came.
-    library.close();
-    library = open();
-    assert.deepEqual(library.copies('s-1').map(c => c.n), [1, 2, 4]);
-    library.close();
-    fs.rmSync(path.join(dir, 'copies.json'));
-    assert.deepEqual(open().copies('s-1').map(c => c.n), [1, 2, 3]);
-
-    // An older export imported after a newer one adds nothing.
-    const other = project('versions-older');
-    const later = new SharedLibrary(path.join(other.data, 'shared'));
-    libraries.push(later);
-    try {
-      assert.equal(states(later.importByHand(two)), 'new ~1');
-      assert.equal(states(later.importByHand(one)), 'older ~1');
-      assert.equal(later.copies('s-1').length, 1);
-    } finally { later.close(); fs.rmSync(other.root, { recursive: true, force: true }); }
-  } finally {
-    for (const library of libraries) try { library.close(); } catch { /* closed in the test */ }
-    await cleanup(senderDaemon, receiver, sender);
-  }
-});
-
-test('~N opens one copy, the header names the others, and sessions only a fetch brought leave the list', async () => {
-  const sender = project('suffix');
-  const senderDaemon = await startDaemon(sender.data, 0);
-  const receiver = project('suffix-in');
+test('a teammate\'s session is known by recorder and session ID: names, evidence, clone and handoff', async () => {
+  // Two machines recorded sessions under one ID (a transcript copied and resumed).
+  const a = await sending('recorder-a');
+  const b = await sending('recorder-b');
+  const receiver = project('recorders-in');
+  const me = randomUUID();
+  fs.writeFileSync(path.join(receiver.data, 'recorder.json'), JSON.stringify({ id: me }));
+  await a.say('01a25045-same', 'A asks.');
+  await b.say('01a25045-same', 'B asks.');
+  await b.say('01a25045-same', 'B asks again.');
+  const folderA = fetchInto(receiver.data, await a.exportNow(['01a25045-same']));
+  const folderB = fetchInto(receiver.data, await b.exportNow(['01a25045-same']));
+  markFetched(receiver.data, { 'rec-a/01a25045-same': folderA, 'rec-b/01a25045-same': folderB });
   const daemon = await startDaemon(receiver.data, 0);
+  const library = new SharedLibrary(path.join(receiver.data, 'shared'));
   try {
-    const say = (sessionId: string, text: string) => call(senderDaemon.connection, '/observe', { harness: 'claude-code', cwd: sender.root,
-      observation: { observationId: randomUUID(), sessionId, type: 'input', data: { text } } });
-    let n = 0;
-    const exportNow = async (ids: string[]) => {
-      const draft = await draftShare(senderDaemon.connection, ids);
-      const out = path.join(sender.root, `${++n}.wisdom-share`);
-      writeShare(draft, draft.findings, out);
-      return out;
-    };
     const c = daemon.connection;
-    await say('s-copies', 'One.');
-    await call(c, '/import', { file: await exportNow(['s-copies']) });
-    await say('s-copies', 'Two.');
-    await call(c, '/import', { file: await exportNow(['s-copies']) });
+    await call(c, '/observe', { harness: 'claude-code', cwd: receiver.root, observation: { observationId: randomUUID(), sessionId: '01a25045-mine', type: 'input', data: { text: 'Mine.' } } });
 
-    // The plain ID opens the latest; the header says which copy it is and names the other.
-    const latest = await glance(c, 's-copies');
-    assert.match(latest, /^session s-copies .*\n(?:.*\n)*?copy ~2 · \d+ records · the latest, which the plain ID opens · also here: ~1 \(\d+ records, shared with you from .+\)$/m);
-    assert.match(latest, /2 turns/);
-    const older = await glance(c, 's-copies~1');
-    assert.match(older, /^copy ~1 · \d+ records · not the latest: the plain ID opens ~2 · also here: ~2 /m);
-    assert.match(older, /1 turn/);
-    // Paging stays on the copy it started on.
-    const page = (await call(c, '/ledger', { capture: 's-copies~1', open: 't1' })).text;
-    assert.match(page, /^t1 · session s-copies /m);
-    // A number the session does not have, or one on your own recording, is refused.
-    await assert.rejects(glance(c, 's-copies~7'), /s-copies has no copy ~7 here\. Its copies: ~1, ~2\.$/);
-    await call(c, '/observe', { harness: 'claude-code', cwd: receiver.root, observation: { observationId: randomUUID(), sessionId: 'mine-1', type: 'input', data: { text: 'Mine.' } } });
-    await assert.rejects(glance(c, 'mine-1~1'), /mine-1 is recorded in this project, and reads show your own recording; ~1 names a teammate's copy, and none is here\./);
-    // One session with one copy: no copy line.
-    await say('s-single', 'Alone.');
-    await call(c, '/import', { file: await exportNow(['s-single']) });
-    assert.doesNotMatch(await glance(c, 's-single'), /^copy ~/m);
+    // A short form that fits two IDs lists them with where each came from.
+    await assert.rejects(glance(c, '01a25045'), (error: Error) => {
+      assert.equal(error.message.split('\n')[0], '"01a25045" matches 2 sessions; give more of the ID:');
+      assert.match(error.message, /^ {2}01a25045-mine {2}claude-code {2}\S+ \S+Z {2}yours$/m);
+      assert.match(error.message, /^ {2}01a25045-same {2}claude-code {2}\S+ \S+Z {2}fetched for a commit$/m);
+      return true;
+    });
+    // One ID, two recorders: listed by recorder/ID, never guessed, never merged.
+    await assert.rejects(glance(c, '01a25045-same'), /"01a25045-same" fits 2 fetched sessions, recorded on different machines; name one:\n {2}rec-a\/01a25045-same {2}fetched for a commit\n {2}rec-b\/01a25045-same {2}fetched for a commit/);
+    assert.match(await glance(c, 'rec-a/01a25045-same'), /1 turn/);
+    assert.match(await glance(c, 'rec-b/01a25045-same'), /2 turns/);
+    assert.match(await glance(c, `${me}/01a25045-mine`), /^session 01a25045-mine /m, 'your own recorder names your own session');
+    assert.match(await glance(c), /^fetched for commits · 2 teammates' sessions, not listed/m);
+    // Copy numbers are gone, with no alias.
+    await assert.rejects(glance(c, '01a25045-same~1'), /"01a25045-same~1": copy numbers are gone since Wisdom 0.8.1\. A session shared with you is named by its share ID: wisdom glance lists them\./);
 
-    // The list shows each session once. A session that only a team fetch brought is counted, not listed.
-    let list = await glance(c);
-    assert.match(list, /^shared with you · 2, read-only$/m);
-    assert.equal(list.match(/^s-copies /gm)?.length, 1);
-    const single = fs.readdirSync(path.join(receiver.data, 'shared'), { withFileTypes: true }).filter(e => e.isDirectory())
-      .map(e => e.name).find(name => fs.existsSync(path.join(receiver.data, 'shared', name, 's-single')))!;
-    fs.writeFileSync(path.join(receiver.data, 'team-imports.json'), JSON.stringify({ 'teammate/s-single': { commit: 'c', shareId: single } }));
-    list = await glance(c);
-    assert.match(list, /^shared with you · 1, read-only$/m);
-    assert.doesNotMatch(list, /^s-single /m);
-    assert.match(list, /^fetched for commits · 1 teammate's session, not listed: read them through their commits \(wisdom glance --commit <commit>, or wisdom view commits\), or glance one by its ID$/m);
-    assert.match(await glance(c, 's-single'), /^session s-single /, 'still read by its ID');
-    const { sessions } = await call(c, '/view', { view: 'shared' });
-    assert.deepEqual(sessions.map((s: any) => [s.captureId, !!s.fetched]).sort(), [['s-copies', false], ['s-single', true]]);
-  } finally { await cleanup(daemon, senderDaemon, receiver, sender); }
+    // Commit evidence: each session as its record names it, by recorder.
+    const lookup = library.lookup(daemon.captures);
+    const storeOf = (folder: string) => library.all.find(store => store.shared.shareId === folder);
+    assert.equal(lookup('01a25045-same', 'rec-a'), storeOf(folderA));
+    assert.equal(lookup('01a25045-same', 'rec-b'), storeOf(folderB));
+    assert.equal(lookup('01a25045-same'), undefined, 'a record with no recorder: two sessions have that ID, so none is picked');
+    assert.equal(lookup('01a25045-mine', me), daemon.captures);
+    assert.equal(lookup('01a25045-mine', 'rec-a'), undefined, 'another recorder\'s session is never your own under the same ID');
+    assert.equal(lookup('01a25045-mine'), daemon.captures, 'a record with no recorder: the one session here with that ID');
+    assert.equal(forRecord(lookup, { recorder: 'rec-b', sessions: [{ id: '01a25045-same' }] })('01a25045-same'), storeOf(folderB));
+    // A commit read names each step's session so that it opens that one (live test 1.12): recorder/ID
+    // where the ID alone would open another, the plain ID where it opens this one.
+    const recordOf = (id: string, recorder: string): any => ({ kind: 'wisdom-commit-record', version: 1, recorder, made: 'commit', madeAt: '2026-12-09T00:00:00Z', wisdomVersion: 'test',
+      commit: { sha: 'a'.repeat(40), subject: 'x', committedAt: '2026-12-09T00:00:00Z', tree: '' },
+      steps: [{ session: id, position: 't1', before: null, after: null, attribution: 'observed-during-tool' }],
+      files: [{ path: 'a.ts', operation: 'modify', added: 1, removed: 0, complete: true, chain: [0], pieces: [{ header: '@@ -1,0 +1,1 @@', steps: [0], unexplained: 0 }] }],
+      sessions: [{ id, harness: 'claude-code', recorder, positions: ['t1'] }] });
+    assert.match(renderRecord(recordOf('01a25045-same', 'rec-b'), 1, lookup).join('\n'), /"capture":"rec-b\/01a25045-same"/);
+    assert.match(renderRecord(recordOf('01a25045-mine', me), 1, lookup).join('\n'), /"capture":"01a25045"/);
+    // Your own session, when a teammate's session here has its ID too: its plain ID opens yours, so it is named so.
+    const own = recordOf('01a25045-same', me);
+    await call(c, '/observe', { harness: 'claude-code', cwd: receiver.root, observation: { observationId: randomUUID(), sessionId: '01a25045-same', type: 'input', data: { text: 'Mine too.' } } });
+    assert.match(renderRecord(own, 1, library.lookup(daemon.captures), undefined, false, { recorder: me }).join('\n'), /"capture":"01a25045"/);
+    assert.match(renderRecord(recordOf('01a25045-same', 'rec-a'), 1, library.lookup(daemon.captures), undefined, false, { recorder: me }).join('\n'), /"capture":"rec-a\/01a25045-same"/);
+    // Commits reads them the same way: each session by its recorder, never the other's under the same ID.
+    const evidence = storeEvidence(lookup, () => ['01a25045-same', '01a25045-mine']);
+    assert.deepEqual([evidence.session('01a25045-same', 'rec-a')?.turns, evidence.session('01a25045-same', 'rec-b')?.turns, evidence.session('01a25045-same')], [1, 2, undefined]);
+    assert.deepEqual(evidence.turns!('01a25045-same', 'rec-b').map(t => t.request), ['B asks.', 'B asks again.']);
+    // A share is never a commit's evidence.
+    await a.say('only-shared', 'Shared by hand.');
+    const { sessions: [shared] } = await call(c, '/import', { file: await a.exportNow(['only-shared']) });
+    assert.equal(library.lookup(daemon.captures)('only-shared'), undefined);
+    assert.match(await glance(c, shared.share), /^session only-shared /m);
+
+    // The team's copy is never cloned or handed off from.
+    assert.deepEqual(await call(c, '/resolve', { name: 'rec-a/01a25045-same' }), { captureId: 'rec-a/01a25045-same', sessionId: '01a25045-same', kind: 'fetched' });
+    await assert.rejects(planClone(c, receiver.data, 'rec-a/01a25045-same', receiver.root), /^Error: rec-a\/01a25045-same is the team's copy, fetched for a commit: it is read through its commit \(wisdom glance rec-a\/01a25045-same\), never cloned\./);
+    const stderr = await new Promise<string>(resolve => execFile(process.execPath, [bin, 'handoff', 'claude', '--source', 'rec-b/01a25045-same', 'go on'], { cwd: receiver.root }, (_e, _o, err) => resolve(err)));
+    assert.match(stderr, /rec-b\/01a25045-same is the team's copy, fetched for a commit: .* never handed off from\./);
+  } finally { library.close(); await cleanup(daemon, a.daemon, b.daemon, receiver, a.place, b.place); }
 });
 
-test('wisdom import --remove takes out copies imported by hand, never a fetched one or your own', async () => {
-  const sender = project('remove');
-  const senderDaemon = await startDaemon(sender.data, 0);
+test('wisdom import --remove takes out one share, never a fetched session or your own', async () => {
+  const from = await sending('remove');
   const receiver = project('remove-in');
-  const daemon = await startDaemon(receiver.data, 0);
+  let daemon = await startDaemon(receiver.data, 0);
   try {
-    const say = (sessionId: string, text: string) => call(senderDaemon.connection, '/observe', { harness: 'claude-code', cwd: sender.root,
-      observation: { observationId: randomUUID(), sessionId, type: 'input', data: { text } } });
-    let n = 0;
-    const exportNow = async (ids: string[]) => {
-      const draft = await draftShare(senderDaemon.connection, ids);
-      const out = path.join(sender.root, `${++n}.wisdom-share`);
-      writeShare(draft, draft.findings, out);
-      return out;
-    };
-    const c = daemon.connection;
-    const folders = () => fs.existsSync(path.join(receiver.data, 'shared'))
-      ? fs.readdirSync(path.join(receiver.data, 'shared'), { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name) : [];
-    for (const text of ['One.', 'Two.', 'Three.']) {
-      await say('s-r', text);
-      const before = new Set(folders());
-      await call(c, '/import', { file: await exportNow(['s-r']) });
-      // The third copy stands for one a team fetch brought.
-      if (text === 'Three.') fs.writeFileSync(path.join(receiver.data, 'team-imports.json'),
-        JSON.stringify({ 'teammate/s-r': { commit: 'c', shareId: folders().find(name => !before.has(name)) } }));
-    }
+    let c = daemon.connection;
+    const shareOf = async (file: string) => (await call(c, '/import', { file })).sessions.map((s: any) => s.share);
+    await from.say('s-r', 'One.');
+    const [first] = await shareOf(await from.exportNow(['s-r']));
+    await from.say('s-r', 'Two.');
+    const twoFile = await from.exportNow(['s-r']);
+    const [second] = await shareOf(twoFile);
     const remove = (ref: string) => call(c, '/import', { remove: ref });
 
-    await assert.rejects(remove('s-r~3'), /~3 of s-r stays: it came with wisdom team fetch for a commit, and goes when the team deletes the session or a newer version replaces it\./);
-    assert.deepEqual(await remove('s-r~1'), { captureId: 's-r', removed: [1], stays: [2, 3] });
-    assert.match(await glance(c, 's-r'), /^copy ~3 · /m);
-    assert.deepEqual(await remove('s-r'), { captureId: 's-r', removed: [2], stays: [3] });
-    await assert.rejects(remove('s-r'), /s-r has no copy imported by hand here\. ~3 stays: it came with wisdom team fetch/);
-    assert.equal(folders().length, 1);
-    // A removed copy's number is not given again.
-    await say('s-r', 'Four.');
-    const fourth = await call(c, '/import', { file: await exportNow(['s-r']) });
-    assert.deepEqual(fourth.sessions.map((s: any) => s.copy), [4]);
+    await assert.rejects(remove('s-r'), /"s-r" fits 2 shares of it; name one:/);
+    assert.deepEqual(await remove(first), { share: first, captureId: 's-r' });
+    assert.match(await glance(c, 's-r'), /2 turns/, 'the session ID now opens the one share left');
+    assert.deepEqual(await remove('s-r'), { share: second, captureId: 's-r' });
+    assert.deepEqual(folders(receiver.data), []);
 
-    // A file of two sessions: removing one leaves the other readable.
-    await say('m-a', 'A.');
-    await say('m-b', 'B.');
-    await call(c, '/import', { file: await exportNow(['m-a', 'm-b']) });
-    assert.deepEqual(await remove('m-a'), { captureId: 'm-a', removed: [1], stays: [] });
+    // A fetched session is not this command's.
+    await daemon.close();
+    markFetched(receiver.data, { 'teammate/s-r': fetchInto(receiver.data, twoFile) });
+    daemon = await startDaemon(receiver.data, 0);
+    c = daemon.connection;
+    await assert.rejects(remove('s-r'), /s-r stays: it came with wisdom team fetch for a commit, and goes when the team deletes the session or a newer version replaces it\./);
+    // With the fetched copy here, a session ID still names its shares (live test 1.7).
+    const [kept1] = await shareOf(await from.exportNow(['s-r']));
+    const [kept2] = await shareOf(await from.exportNow(['s-r']));
+    await assert.rejects(remove('s-r'), /"s-r" fits 2 shares of it; name one:/);
+    assert.deepEqual(await remove(kept1), { share: kept1, captureId: 's-r' });
+    assert.deepEqual(await remove('s-r'), { share: kept2, captureId: 's-r' });
+    await assert.rejects(remove('s-r'), /s-r stays: it came with wisdom team fetch/);
+
+    // A file of two sessions: removing one share leaves the other.
+    await from.say('m-a', 'A.');
+    await from.say('m-b', 'B.');
+    const [shareA, shareB] = await shareOf(await from.exportNow(['m-a', 'm-b']));
+    assert.deepEqual(await remove(shareA), { share: shareA, captureId: 'm-a' });
     await assert.rejects(glance(c, 'm-a'), /No session/);
-    assert.match(await glance(c, 'm-b'), /^session m-b /);
+    assert.match(await glance(c, shareB), /^session m-b /m);
 
     // Your own recording is never this command's.
     await call(c, '/observe', { harness: 'claude-code', cwd: receiver.root, observation: { observationId: randomUUID(), sessionId: 'mine-r', type: 'input', data: { text: 'Mine.' } } });
-    await assert.rejects(remove('mine-r'), /mine-r is recorded in this project, not imported: --remove takes out a teammate's copy, never your own recording\./);
-    await assert.rejects(remove('nobody-x'), /No shared session matches "nobody-x"/);
+    await assert.rejects(remove('mine-r'), /mine-r is recorded in this project, not imported: --remove takes out a share, never your own recording\./);
+    await assert.rejects(remove('nobody-x'), /No share matches "nobody-x"/);
 
-    // The command says what it took out and what is still here.
-    await say('s-r', 'Five.');
-    await call(c, '/import', { file: await exportNow(['s-r']) });
-    const out = await new Promise<string>(resolve => execFile(process.execPath, [bin, 'import', '--remove', 's-r~5'], { cwd: receiver.root }, (e, o, err) => resolve(e ? err : o)));
-    assert.equal(out, 'Removed copy ~5 of s-r.\nStill here: ~3, ~4.\n');
-  } finally { await cleanup(daemon, senderDaemon, receiver, sender); }
+    // The command says what it took out.
+    await from.say('s-r', 'Three.');
+    const [third] = await shareOf(await from.exportNow(['s-r']));
+    const out = await new Promise<string>(resolve => execFile(process.execPath, [bin, 'import', '--remove', third], { cwd: receiver.root }, (e, o, err) => resolve(e ? err : o)));
+    assert.equal(out, `Removed share ${third} of session s-r.\n`);
+  } finally { await cleanup(daemon, from.daemon, receiver, from.place); }
+});
+
+test('data from 0.8.0 keeps every copy, each imported by hand now a share, and forgets the copy numbers', async () => {
+  const from = await sending('upgrade');
+  const receiver = project('upgrade-in');
+  const dir = path.join(receiver.data, 'shared');
+  try {
+    await from.say('s-u', 'One.');
+    // 0.8.0 named a copy imported by hand by its file's hash, as a fetch does, and numbered it.
+    const folder = fetchInto(receiver.data, await from.exportNow(['s-u']));
+    fs.writeFileSync(path.join(dir, 'copies.json'), JSON.stringify({ 's-u': { last: 1, copies: { [folder]: { n: 1, hash: 'x' } } } }));
+    const library = new SharedLibrary(dir);
+    try {
+      assert(!fs.existsSync(path.join(dir, 'copies.json')));
+      assert.deepEqual(library.sessions().map(s => [s.name, s.captureId, !!s.fetched]), [[shareKey(folder, 's-u'), 's-u', false]]);
+    } finally { library.close(); }
+  } finally { await cleanup(from.daemon, receiver, from.place); }
 });

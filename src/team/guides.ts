@@ -2,7 +2,7 @@ import path from 'node:path';
 import { ledger } from '../read/discovery.js';
 import { items, notReadLine, PLAIN_MARK, plainItems, plainSummary, turnItems } from './plain.js';
 import type { CommitRecord, IgnoredSession } from './commits.js';
-import type { SessionStore } from '../storage/store.js';
+import { forRecord, type Lookup } from '../storage/store.js';
 import { setSetting, settingsOrDefaults } from '../core/settings.js';
 import { ignoreSettingsFile } from '../setup/connect.js';
 
@@ -38,9 +38,10 @@ function paragraphs(text: string, keys: string[]): Map<string, string> {
  * one (Wisdom's own count, never the reason's words, which a push may redact), a citation that names no real step, a citation of a session the commit does not carry (its
  * reviewers may not have it), or of a turn outside that session's window. Empty when it passes.
  * A guide written before 0.6.2 has one item per piece ("## Items") and is checked as it was. */
-export function checkGuide(text: string, record: CommitRecord, stores: (id: string) => SessionStore | undefined, allIds: () => string[],
+export function checkGuide(text: string, record: CommitRecord, lookup: Lookup, allIds: () => string[],
   ignored: IgnoredSession[] = record.guide?.ignored ?? []): string[] {
   const problems: string[] = [];
+  const stores = forRecord(lookup, record);
   const summary = /## Summary\r?\n([\s\S]*?)(?=\r?\n## |$)/.exec(text)?.[1].trim();
   if (!summary) problems.push('There is no summary under "## Summary".');
   const old = !ignored.length && /^## Items\s*$/m.test(text) && !/^## Turns\s*$/m.test(text);
@@ -86,7 +87,7 @@ export function checkGuide(text: string, record: CommitRecord, stores: (id: stri
  * and its guide then covers every turn instead of failing for the ones it never reached. The "Not
  * read" section is Wisdom's alone, so one the model wrote is dropped. `filled` 0 and no such
  * section: the text is returned as it was. */
-export function fillFromPlain(given: string, record: CommitRecord, stores: (id: string) => SessionStore | undefined, ignored: IgnoredSession[] = []): { text: string; filled: number; items: number } {
+export function fillFromPlain(given: string, record: CommitRecord, stores: Lookup, ignored: IgnoredSession[] = []): { text: string; filled: number; items: number } {
   const text = given.replace(/^## Not read[ \t]*$[^]*?(?=^## |$(?![^]))/m, '');
   const list = turnItems(record, ignored);
   const lines = text.replace(/\s+$/, '').split(/\r?\n/);

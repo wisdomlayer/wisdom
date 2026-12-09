@@ -28,15 +28,16 @@ import { PULL_DAYS, type GitHubFacts } from './github.js';
 /** What the snapshot holds of sessions, and the two checks that need them. */
 export interface Evidence {
   /** A session this snapshot has; undefined when it is not here. */
-  session(id: string): { harness: string; title: string; turns: number; lastActiveAt?: string } | undefined;
-  /** Whether the session a step cites still has that exact change (its file hashes and patch). */
-  step(step: RecordStep): 'ok' | 'changed' | 'missing';
+  session(id: string, recorder?: string): { harness: string; title: string; turns: number; lastActiveAt?: string } | undefined;
+  /** Whether the session a step cites still has that exact change (its file hashes and patch),
+   * that session found as `record` names it (by its recorder, policy 5.41). */
+  step(step: RecordStep, record: CommitRecord): 'ok' | 'changed' | 'missing';
   /** What is wrong with a guide, checked against the sessions here (guides.ts). Empty: it passes. */
   guide(text: string, record: CommitRecord): string[];
   /** A session's turns in recorded order; each turn's items are assembled only when written. */
-  turns?(id: string): { turn: number; at: string; request: string; items: () => TurnItem[] }[];
+  turns?(id: string, recorder?: string): { turn: number; at: string; request: string; items: () => TurnItem[] }[];
   /** A session's version, when known: while it is the same, its turn files are reused. */
-  version?(id: string): string | undefined;
+  version?(id: string, recorder?: string): string | undefined;
 }
 
 /** A file made only when written; with `session`, copied from the previous build instead while
@@ -166,6 +167,8 @@ export function buildData(input: BuildInput): Map<string, unknown> {
 
   const sessions = new Map<string, C.SessionSummary>();
   const keyOf = (s: CommitRecord['sessions'][number]) => s.recorder ? `${s.recorder}/${s.id}` : s.id;
+  /** Each session's recorder, by its key: two recorders' sessions under one ID are two sessions (policy 5.41). */
+  const recorderOf = new Map<string, string | undefined>();
 
   // ----- one commit -----
   const commits = new Map<string, C.Commit>();
@@ -212,8 +215,10 @@ export function buildData(input: BuildInput): Map<string, unknown> {
     let guide: C.Commit['guide'], guideMissing: string | undefined;
     for (const record of records) {
       for (const s of record.sessions) {
-        const here = evidence.session(s.id);
         const key = keyOf(s);
+        const recorder = s.recorder ?? record.recorder;
+        recorderOf.set(key, recorder);
+        const here = evidence.session(s.id, recorder);
         // Local: a teammate's session (another recorder's, not deleted) that is not here was not fetched.
         const notFetched = !here && !!input.here && !!s.recorder && s.recorder !== input.here.recorder && !input.here.deleted.has(`${s.recorder}/${refSafe(s.id)}`);
         if (!here) reasons.push({ code: notFetched ? 'session-not-fetched' : 'session-missing', session: key });
@@ -229,7 +234,7 @@ export function buildData(input: BuildInput): Map<string, unknown> {
       // A citation of a session not fetched here cannot be checked yet: that is not a guide problem.
       const unfetched = record.sessions.some(s => named.find(n => n.id === s.id)?.notFetched);
       const guideProblems = (text: string) => evidence.guide(text, record).filter(problem => !(unfetched && problem.endsWith(': session not available')));
-      const states = record.steps.map(step => evidence.step(step));
+      const states = record.steps.map(step => evidence.step(step, record));
       record.steps.forEach((step, k) => {
         const s = record.sessions.find(x => x.id === step.session);
         if (states[k] === 'changed') reasons.push({ code: 'step-changed', session: s ? keyOf(s) : step.session, detail: step.position });
@@ -447,13 +452,13 @@ export function buildData(input: BuildInput): Map<string, unknown> {
     (turns.get(step.turn) ?? turns.set(step.turn, new Set()).get(step.turn)!).add(commit.sha);
   }
   if (evidence.turns) for (const s of sessions.values()) {
-    const turns = evidence.turns(s.id);
+    const turns = evidence.turns(s.id, recorderOf.get(s.key));
     if (!turns.length) continue;
     const base = s.path;
     const citedBy = (turn: number) => [...cited.get(s.key)?.get(turn) ?? []];
     const listing: C.SessionTurns = { ...s, turnList: turns.map(t => ({ turn: t.turn, request: t.request, at: t.at, cited: citedBy(t.turn) })) };
     files.set(`${base}/index.json`, listing);
-    const version = evidence.version?.(s.id);
+    const version = evidence.version?.(s.id, recorderOf.get(s.key));
     for (const t of turns) files.set(`${base}/t${t.turn}.json`, new Later((): C.Turn => ({ session: s.key, turn: t.turn, at: t.at, request: t.request, items: t.items() }),
       version ? { key: s.key, version } : undefined));
   }

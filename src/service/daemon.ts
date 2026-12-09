@@ -116,7 +116,7 @@ export async function startDaemon(dataDir: string, port = 7434, options: { dashb
   const watcher = new CommitWatcher(captures, dataDir);
   const checks = doctor(dataDir);
   // What a deletion took out must not stay in the search index either.
-  const forgetSearched = () => keepSearched(captures, [...captures.database.manifests().map(m => m.captureId), ...library.all.flatMap(store => store.ids)]);
+  const forgetSearched = () => keepSearched(captures, [...captures.database.manifests().map(m => m.captureId), ...library.sessions().map(s => s.name)]);
   const token = randomBytes(32).toString('hex');
   let dashboard: ReturnType<typeof startDashboard> | undefined;
   let commits: ReturnType<typeof startCommits> | undefined;
@@ -163,10 +163,14 @@ export async function startDaemon(dataDir: string, port = 7434, options: { dashb
           if (!link) throw new Error(`No recorded session took handoff ${handoff}.`);
           send(200, { captureId: link.captureId }); return;
         }
-        // A session as a person typed it (handoff, ask): named as glance names it, across this
-        // project's sessions and the copies here, so every command refuses the same ambiguities.
+        // A session as a person typed it (handoff, ask, clone): named as glance names it, across this
+        // project's sessions, shares and fetched sessions, so every command refuses the same
+        // ambiguities. `captureId` is the name that opens it (a share's ID, say), `sessionId` the ID inside.
         const name = (input as any)?.name;
-        if (typeof name === 'string') { send(200, { captureId: library.name(captures, name)?.captureId ?? null }); return; }
+        if (typeof name === 'string') {
+          const named = library.name(captures, name);
+          send(200, named ? { captureId: named.name, sessionId: named.captureId, kind: named.kind } : { captureId: null }); return;
+        }
         // Resuming starts a harness, so it takes the exact session ID only: never a guess.
         const { captureId, harness, workspaceRoot, source } = captures.get(String((input as any)?.session ?? '')).manifest;
         send(200, { captureId, harness, workspaceRoot, source }); return;
