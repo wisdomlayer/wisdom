@@ -42,6 +42,11 @@ Exactly one of `glance` and `open` is sent. Errors say what to send instead.
 Positions are stable at a version: records are append-only, so a number never moves to
 other evidence.
 
+What a version pins: every record and position, each session's turns, and which sessions the
+session list shows (one begun after that version is not in it). What it does not pin, because it
+is not a record: a session's status and end time (`recording`, `closed`) and a commit's guide
+(kept in git), both shown as they are now; and shared copies, which have versions of their own.
+
 ## Response grammar
 
 | Text | Meaning |
@@ -109,7 +114,8 @@ copies are searched at their own versions.
 ## Commits
 
 `glance` with `commit` reads a git commit through the recordings. Nothing is stored; the
-same commit at the same version gives the same text. It is implemented in
+same commit at the same version gives the same text, apart from its guide, which is shown as it is
+now (a guide written later appears in an earlier version's reading). It is implemented in
 [src/team/commits.ts](../src/team/commits.ts).
 
 | Text | Meaning |

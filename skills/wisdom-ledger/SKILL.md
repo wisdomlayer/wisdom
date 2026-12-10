@@ -86,7 +86,8 @@ smallest proof, compare the final reply's claims with the evidence, and stop.
 - The last line says `complete`, or `limited · lines … · continue: {…}`. To continue, send
   that request exactly; it carries `from` and `at` (`--from` and `--at` in the shell). Never assume a limited answer is whole.
 - Every response states its `version`. Pass it as `at` to keep reading the same snapshot
-  while the session is still recording; omit it to see new evidence.
+  while the session is still recording; omit it to see new evidence. A session's status
+  and a commit's guide are not records, so they show as they are now.
 - `⤷` starts the continued piece of a line longer than 2,000 characters.
 - `thinking  redacted` means thinking happened but its text was not recorded.
   `not recorded` lists recording gaps. `no result recorded` and `outcome not recorded`

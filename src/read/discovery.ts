@@ -267,7 +267,9 @@ function wisdomReads(context: Context, records: LedgerRecord[]): { calls: number
 // ---------- glance ----------
 
 function sessions(captures: SessionStore, version: number, shared: SharedSession[], from?: number): string {
-  const manifests = captures.database.manifests().sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  // Only the sessions that had a record at this version: one begun later is not in it.
+  const existed = captures.database.sessionVersions(version);
+  const manifests = captures.database.manifests().filter(m => existed.has(m.captureId)).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   if (!manifests.length && !shared.length) return respond(['No sessions are recorded yet.'], from, { glance: true, at: version });
   const counts = new Map(captures.database.sql.prepare(`SELECT capture_id AS id, count(*) AS n FROM records
     WHERE type='input' AND json_extract(body,'$.agentId') IS NULL AND revision<=? GROUP BY capture_id`).all(version)
