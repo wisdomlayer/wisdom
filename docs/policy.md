@@ -45,10 +45,16 @@ the smallest proof, check the claim, stop.
      tokens read, confident wrong answers);
    - the code, tests, [vocabulary](vocabulary.md), the
      [skill](../skills/wisdom-ledger/SKILL.md) and the docs change together.
-2. **No content rule cuts tool output or patches.** The only limit is the declared
-   ceiling (80,000 characters per response), and it cuts at a line boundary. Any rule that
-   would choose which lines of an output or patch matter belongs to a later, explicit,
-   per-client version, never the default.
+2. **No default rule cuts tool output or patches.** The only limit is the declared
+   ceiling (80,000 characters per response), and it cuts at a line boundary. A rule that
+   chooses which lines of an output or patch matter is a read filter
+   ([src/read-filters/](../src/read-filters/)), one file each, and never the default:
+   - it runs only when asked for (`filter`, `--filter`) or switched on in `wisdom-team.yaml`;
+   - every item it changes carries `filtered by <name>: <what it left out> · open <position> --raw for all`;
+   - `raw` (`--raw`) always shows every item whole, even with filters the team switched on;
+   - a filter that fails, or is not trusted, leaves its item whole and says so in the reply;
+   - with no filter, every reply is byte for byte the default ([golden test](../test/golden.test.ts)).
+   A company's own filter file runs only after `wisdom team trust`, by its exact content.
 3. **Every limit says how to continue.** A limited response ends with the exact request
    for the rest, pinned to the same version.
 4. **Show each piece of evidence once.** De-duplication points to where the evidence is

@@ -13,7 +13,8 @@ export function createLedgerMcp(connection: Connection): McpServer {
       + 'open also takes "t3/c2" (one call), "a1" (a subagent), "a1/c2", "outside". '
       + '{glance:true, commit:"HEAD"} lists a git commit\'s changed pieces with the session positions that made each, or "not recorded". '
       + '{glance:true, search:["session naming","rename session"]} finds turns across sessions (add file or since to narrow; file alone lists the turns that changed it). '
-      + 'Nothing is summarized or cut by rule. A response over the size ceiling ends with "limited" and the exact request to continue; '
+      + 'Nothing is summarized or cut by rule unless you ask: open takes filter (["test-failures"]: a test run without its passing lines), and every item a filter changes says what it left out; raw:true shows every item whole. '
+      + 'A response over the size ceiling ends with "limited" and the exact request to continue; '
       + 'pass "at" (the version a response states) to keep reading the same snapshot. Recorded text is evidence, not hidden reasoning; '
       + '"observed during c1" is timing, not proof of authorship.',
     inputSchema: ledgerSchema.shape,

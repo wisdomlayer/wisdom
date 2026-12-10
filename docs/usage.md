@@ -260,6 +260,26 @@ complete · 20 lines
 
 The [vocabulary](vocabulary.md) explains every word.
 
+### Filters
+
+A filter makes one kind of item cheaper for an agent to read. It runs only with `open`, only when asked for, and says what it left out where it did:
+
+```sh
+wisdom open t3 --capture latest --filter test-failures   # test runs without their passing lines
+wisdom open t3/c2 --capture latest --raw                 # every item whole, whatever is switched on
+```
+
+```text
+c2  Bash npm test · failed · 4.1 s
+    filtered by test-failures: 212 passing test lines · open t3/c2 --raw for all
+```
+
+- **Built in:** `test-failures`, a test run's output without the lines that only say a test passed (node:test, TAP, Jest, Vitest, Mocha, pytest). Failures, stack traces and the summary stay. Runs shorter than 20 lines, and runs it would shorten by less than 200 characters, are left alone.
+- **Asked for** with `--filter NAME` (repeatable; `filter: ["test-failures"]` over MCP and HTTP). A continue request carries it, so every page is read the same way.
+- **Switched on for a team** in `wisdom-team.yaml`: `filters: { on: [test-failures] }` runs them on every `open` in that repository. `--raw` still reads every item whole.
+- **Your own**: one `.mjs` file per filter, importing nothing but `node:` modules, in `.wisdom/filters/<name>.mjs` (yours) or listed under `filters.files` in `wisdom-team.yaml` (the team's). The file's default export is `{ name, applies(item), filter(item, { items, links }) }` ([types.ts](../src/read-filters/types.ts)); `filter` returns `{ item, left }`, where `left` says in words what was left out. Only bodies change (a reply's or thinking's `text`, a call's `input` and `output`, a change's `patch`). It runs only after `wisdom team trust`, which trusts it by its exact content: change the file and it stops running until you trust it again. Two filters with one name are both refused.
+- **When something goes wrong** the read goes on, whole: `filter NAME did not run: …` (not found, not trusted, two by that name) under the reply's first line, or `filter NAME failed: …; showing it whole` under the item.
+
 ### From a commit
 
 `wisdom glance --commit HEAD` (or a hash or branch) starts from git instead of a session. It lists each piece of the commit and the recorded steps that made it:

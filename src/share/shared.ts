@@ -11,6 +11,7 @@ import type { CopyNote, Lookup, SessionStore, SharedInfo, SharedSession } from '
 import { view } from '../read/views.js';
 import { names } from '../read/names.js';
 import { recorderIn } from '../team/gitrefs.js';
+import { loadFilters } from '../read-filters/load.js';
 
 // A shared file names its own sessions and files. Anything outside these shapes could write
 // outside the store's folder, so it is refused.
@@ -402,12 +403,15 @@ export async function readLedger(captures: Captures, library: SharedLibrary, inp
   const named = typeof ref === 'string' && ref !== 'latest' ? library.name(captures, ref) : undefined;
   // A commit's steps can be in this project's sessions or in teammates' fetched copies, each found by its recorder.
   const lookup = library.lookup(captures);
-  if (named && named.store !== captures) return ledger(named.store, { ...(input as object), capture: named.captureId }, [], undefined, named.copy);
+  // Filters are this project's, whichever store holds the session; found only for an open.
+  const asked = input as { open?: unknown; filter?: unknown; raw?: unknown };
+  const filters = asked?.open && !asked.raw ? await loadFilters(Array.isArray(asked.filter) ? asked.filter.map(String) : [], captures.dataDir, path.dirname(captures.dataDir)) : undefined;
+  if (named && named.store !== captures) return ledger(named.store, { ...(input as object), capture: named.captureId }, [], undefined, named.copy, filters);
   const request = named ? { ...(input as object), capture: named.captureId } : input;
   // A search builds its index first, letting other requests in between sessions.
   const shared = library.sessions(captures.database.manifests().map(m => m.captureId));
   await prepareSearch(captures, request, shared);
-  return ledger(captures, request, shared, lookup);
+  return ledger(captures, request, shared, lookup, undefined, filters);
 }
 
 /** A dashboard read, routed the same way. Exports stay with this project's own sessions. */

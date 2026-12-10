@@ -6,7 +6,7 @@ schema is `ledgerSchema` in [src/core/schema.ts](../src/core/schema.ts).
 
 ## Requests
 
-One tool (`ledger` over MCP, `POST /ledger` over HTTP, `glance`/`open` in the CLI), nine parameters:
+One tool (`ledger` over MCP, `POST /ledger` over HTTP, `glance`/`open` in the CLI), eleven parameters:
 
 | Parameter | Meaning |
 | --- | --- |
@@ -19,6 +19,8 @@ One tool (`ledger` over MCP, `POST /ledger` over HTTP, `glance`/`open` in the CL
 | `since` | With `search` or `file`: only turns from this day on (`YYYY-MM-DD`), from midnight in this machine's time zone. The answer names that moment in UTC: `since 2026-12-01 (from 2026-11-30 18:30Z, midnight here)`. |
 | `from` | Line to continue from, as a limited response's last line states. |
 | `at` | Read version to pin. Every response states its version. |
+| `filter` | With `open` (`--filter NAME`, repeatable): read filters to run, such as `["test-failures"]`. See [filters](usage.md#filters). |
+| `raw` | With `open` (`--raw`): every item whole, with no filter, even those `wisdom-team.yaml` switches on. |
 
 Exactly one of `glance` and `open` is sent. Errors say what to send instead.
 
@@ -55,6 +57,9 @@ other evidence.
 | `change  path · p3 · not made by a recorded tool call` | A change inside a turn with no tool running. |
 | `not recorded  …` | A recording gap or a recovery gap, as the recorder logged it. |
 | `unreadable  record …` | A stored body could not be read; the reason follows. |
+| `filters  test-failures · open t3 --raw for every item whole` | Under an open's first line: the filters that ran on this reply. |
+| `filtered by test-failures: 212 passing test lines · open t3/c2 --raw for all` | Under an item a filter changed: what it left out, and the request that shows the item whole. |
+| `filter NAME did not run: …` / `filter NAME failed: …; showing it whole` | A filter that was not found, not trusted, or named twice, or that failed on this item: the read goes on with the item whole. |
 | `⤷ ` | The continued piece of a line longer than 2,000 characters. |
 | `complete · N lines` | The whole answer. |
 | `limited · lines 1–N of M · continue: {…}` | The answer stopped at the ceiling (80,000 characters). Send the request shown. |

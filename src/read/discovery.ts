@@ -9,6 +9,10 @@ import { SearchIndex, type KeptTurn, type SearchHit, type SearchQuery, type Sear
 import { adapter, sessionPlace } from '../harnesses/index.js';
 import { agentWork, explainsAll, projectOf, readCommit, type CommitRecord, type RecordStep } from '../team/commits.js';
 import { attribute } from '../commit-rules/attribution.js';
+import { sessionItems, type AssembledTurn } from '../session-model/session.js';
+import { sessionLinks } from '../session-model/links.js';
+import { applyFilters } from '../read-filters/apply.js';
+import type { LoadedFilters } from '../read-filters/load.js';
 import { gitText, patchId, readPolicy, recorderIn, refSafe } from '../team/gitrefs.js';
 import { commitData } from '../commit-data/index.js';
 import { addedTo, carriedRecords, followLinks, linkWords, readLink, type CommitLink } from '../team/links.js';
@@ -31,12 +35,15 @@ type Context = { captures: SessionStore; version: number; manifest: Manifest; re
  * which of a session's copies this store is, when there are several (policy 5.39). */
 export function ledger(captures: SessionStore, input: unknown, shared: SharedSession[] = [],
   stores: Lookup = id => captures.database.manifests().some(m => m.captureId === id) ? captures : undefined,
-  copy?: CopyNote): string {
+  copy?: CopyNote, filters?: LoadedFilters): string {
   const parsed = ledgerSchema.safeParse(input);
   if (!parsed.success) throw new Error(`Invalid ledger request. ${parsed.error.issues.map(i => `${i.path.join('.') || 'request'}: ${i.message}`).join('; ')}. `
     + 'Use { glance: true } to list sessions, { capture, glance: true } for one session, or { capture, open: "t1" }.');
   const request = parsed.data;
   if (!!request.glance === !!request.open) throw new Error('Send exactly one of glance or open.');
+  if ((request.filter || request.raw) && !request.open) throw new Error('filter and raw go with open: { capture, open: "t3", filter: ["test-failures"] }.');
+  if (request.filter && request.raw) throw new Error('Send either filter or raw: raw shows every item whole.');
+  if (request.filter && !filters) throw new Error('Filters are found and run by the daemon: read through wisdom open or the ledger tool.');
   const version = evidenceVersion(captures, request.at);
   if (request.commit !== undefined) {
     if (!request.glance || request.capture) throw new Error('commit goes with glance and no capture: { glance: true, commit: "HEAD" }.');
@@ -52,7 +59,7 @@ export function ledger(captures: SessionStore, input: unknown, shared: SharedSes
   if (!request.capture) throw new Error('open needs capture: an ID from glance, or "latest".');
   const manifest = resolveCapture(captures, request.capture, version);
   const context: Context = { captures, version, manifest, reader: new EvidenceReader(captures), copy };
-  return request.glance ? glance(context, request.from) : open(context, request.open!, request.from);
+  return request.glance ? glance(context, request.from) : open(context, request.open!, request.from, request.raw ? undefined : filters);
 }
 
 export function resolveCapture(captures: SessionStore, ref: string, version: number): Manifest {
@@ -866,10 +873,16 @@ export function renderRecord(record: CommitRecord, version: number | undefined, 
 
 // ---------- open ----------
 
-function open(context: Context, position: string, from?: number): string {
+function open(context: Context, position: string, from?: number, filters?: LoadedFilters): string {
   const match = /^(?:(t|a)(\d+)(?:\/c(\d+))?|(outside))$/.exec(position);
   if (!match) throw new Error(`"${position}" is not a position. Use t3 (a turn), t3/c2 (a tool call), a1 (a subagent), a1/c2, or outside.`);
-  const next = { capture: context.copy?.as ?? context.manifest.captureId, open: position, at: context.version };
+  const next: LedgerRequest = { capture: context.copy?.as ?? context.manifest.captureId, open: position, at: context.version,
+    ...(filters?.asked.length ? { filter: filters.asked } : {}) };
+  // Filters run only when asked for or switched on; with none, nothing below changes (policy 11.10).
+  const filtering = !!filters && (filters.filters.length > 0 || filters.notes.length > 0);
+  const filtered = (view: { captureId: string; request: AssembledTurn['request']; items: TurnItem[]; tokens: AssembledTurn['tokens'] }) =>
+    filtering ? filterTurn(view, filters!) : { items: view.items, labels: new Map<string, string[]>() };
+  const filterLines = filtering ? [...(filters!.filters.length ? [`filters  ${filters!.filters.map(f => f.name).join(', ')} · open ${position} --raw for every item whole`] : []), ...filters!.notes] : [];
   if (match[4]) return respond(renderOutside(context), from, next);
   const s = shape(context);
   const index = Number(match[2]) - 1;
@@ -879,17 +892,19 @@ function open(context: Context, position: string, from?: number): string {
     if (!turn) throw new Error(`t${index + 1} does not exist: this session has ${s.turns.length ? `t1–t${s.turns.length}` : 'no turns'} at version ${context.version}.`);
     const view = conversation(context.captures, { captureId: context.manifest.captureId, requestId: turn.id, readVersion: context.version });
     const header = `t${index + 1} · session ${short(context.manifest.captureId)} · version ${context.version} · ${number(view.tokens.total)} tokens`;
-    const lines = [header];
+    const lines = [header, ...filterLines];
+    const { items, labels } = filtered(view);
     // A single call is opened to read its bodies; the turn's input is one glance away.
     if (call === undefined) { block(lines, '', inLabel(turn), inputText(context, turn)); lines.push(''); }
-    const body = renderItems(context, s, view.items, `t${index + 1}`, call);
+    const body = renderItems(context, s, items, `t${index + 1}`, call, labels);
     if (!body.length) body.push('Nothing else is recorded in this turn yet: no thinking, replies, tool calls or changes.');
     return respond(lines.concat(body, issueLines(view.issues)), from, next);
   }
   const agent = s.agents[index];
   if (!agent) throw new Error(`a${index + 1} does not exist: this session has ${s.agents.length ? `a1–a${s.agents.length}` : 'no subagents'} at version ${context.version}.`);
   const turnId = s.agentTurn.get(agent);
-  const subagent = turnId ? findSubagent(conversation(context.captures, { captureId: context.manifest.captureId, requestId: turnId, readVersion: context.version }).items, agent) : undefined;
+  const turnView = turnId ? filtered(conversation(context.captures, { captureId: context.manifest.captureId, requestId: turnId, readVersion: context.version })) : undefined;
+  const subagent = turnView ? findSubagent(turnView.items, agent) : undefined;
   const turnNo = s.turns.findIndex(t => t.id === turnId) + 1;
   if (!subagent) {
     // Not placed under a turn: its records are still listed, in order, so nothing is hidden.
@@ -900,12 +915,28 @@ function open(context: Context, position: string, from?: number): string {
     }
     return respond(lines, from, next);
   }
-  const lines = [`a${index + 1} · subagent${subagent.agentType ? ` (${subagent.agentType})` : ''} in t${turnNo} · session ${short(context.manifest.captureId)} · version ${context.version}`];
+  const lines = [`a${index + 1} · subagent${subagent.agentType ? ` (${subagent.agentType})` : ''} in t${turnNo} · session ${short(context.manifest.captureId)} · version ${context.version}`, ...filterLines];
   block(lines, '', 'task', subagent.task?.text);
   lines.push('');
-  const body = renderItems(context, s, subagent.items, `a${index + 1}`, call);
+  const body = renderItems(context, s, subagent.items, `a${index + 1}`, call, turnView!.labels);
   if (call === undefined && subagent.report) { body.push(''); block(body, '', 'report', subagent.report.text); }
   return respond(lines.concat(body), from, next);
+}
+
+/** The turn with the filters' bodies in place, and their labels by item id. */
+function filterTurn(view: AssembledTurn, loaded: LoadedFilters): { items: TurnItem[]; labels: Map<string, string[]> } {
+  const items = sessionItems(view);
+  const { bodies, labels } = applyFilters(items, sessionLinks(items, view.captureId), loaded.filters);
+  const put = (list: TurnItem[]): TurnItem[] => list.map((item): TurnItem => {
+    const b = bodies.get(item.id);
+    if (item.kind === 'text' || item.kind === 'thinking') return b?.text ? { ...item, text: b.text } : item;
+    if (item.kind === 'change') return b?.patch ? { ...item, patch: b.patch } : item;
+    if (item.kind === 'subagent') return { ...item, subagent: { ...item.subagent, items: put(item.subagent.items) } };
+    return { ...item, ...(b?.input ? { input: b.input } : {}), ...(b?.output ? { output: b.output } : {}),
+      changes: item.changes.map(change => bodies.get(change.id)?.patch ? { ...change, patch: bodies.get(change.id)!.patch } : change),
+      ...(item.subagent ? { subagent: { ...item.subagent, items: put(item.subagent.items) } } : {}) };
+  });
+  return { items: bodies.size ? put(view.items) : view.items, labels };
 }
 
 function findSubagent(items: TurnItem[], agent: string): Subagent | undefined {
@@ -924,7 +955,7 @@ function issueLines(issues: { id: string; reason: string }[]): string[] {
 }
 
 /** Items in recorded order, calls numbered within their scope, all patches together at the end. */
-function renderItems(context: Context, s: Shape, items: TurnItem[], scope: string, only?: number): string[] {
+function renderItems(context: Context, s: Shape, items: TurnItem[], scope: string, only?: number, labels = new Map<string, string[]>()): string[] {
   const harness = adapter(context.manifest.harness);
   const recording = context.manifest.status === 'recording';
   const lines: string[] = [];
@@ -934,12 +965,17 @@ function renderItems(context: Context, s: Shape, items: TurnItem[], scope: strin
     throw new Error(`${scope}/c${only} does not exist: ${scope} has ${tools.length ? `c1–c${tools.length}` : 'no tool calls'}.`);
   }
   const patchRef = (change: Change, owner?: string) => { patches.push({ change, owner }); return `p${patches.length}`; };
+  // A filter's line under what it changed: what it left out, and where the whole item is.
+  const labelled = (id: string, indent: string, at: string) => {
+    for (const line of labels.get(id) ?? []) lines.push(`${indent}${line}${line.startsWith('filtered by ') ? ` · open ${at} --raw for all` : ''}`);
+  };
   for (const item of items) {
     if (only !== undefined && !(item.kind === 'tool' && tools.indexOf(item) === only - 1)) continue;
-    if (item.kind === 'text') block(lines, '', item.source === 'hook' ? 'reply (from hook)' : 'reply', item.text.text);
+    if (item.kind === 'text') { block(lines, '', item.source === 'hook' ? 'reply (from hook)' : 'reply', item.text.text); labelled(item.id, '', scope); }
     else if (item.kind === 'thinking') {
       if (item.redacted || !item.text.text) lines.push(`thinking  redacted${item.durationMs ? ` · ${ms(item.durationMs)}` : ''} (it happened; its text was not recorded)`);
       else block(lines, '', `thinking${item.durationMs ? ` · ${ms(item.durationMs)}` : ''}`, item.text.text);
+      labelled(item.id, '', scope);
     } else if (item.kind === 'change') {
       lines.push(`change    ${place(item)} · ${patchRef(item)} · not made by a recorded tool call`);
     } else if (item.kind === 'subagent') {
@@ -958,6 +994,7 @@ function renderItems(context: Context, s: Shape, items: TurnItem[], scope: strin
       lines.push([`c${c}  ${item.name}${target ? ` ${target}` : ''}`, status, ms(item.durationMs),
         item.resultBasis ? 'result from transcript' : '', item.native && !step ? 'seen only in transcript' : '',
         refs.length ? `→ ${refs.join(', ')}` : '', child ? `→ a${child} (open a${child})` : ''].filter(Boolean).join(' · '));
+      labelled(item.id, INDENT, `${scope}/c${c}`);
       // The change is the evidence: an edit's input and output repeat it, so they are shown once, as its patch.
       if (view === 'patch' && refs.length && item.status !== 'error') {
         lines.push(`${INDENT}input and output repeat ${refs.join(', ')} · open ${scope}/c${c} to read them`);
@@ -975,6 +1012,7 @@ function renderItems(context: Context, s: Shape, items: TurnItem[], scope: strin
     const stat = diffStat(change.patch?.text);
     const basis = change.attribution === 'observed-during-tool' && owner ? `observed during ${owner}` : change.attribution ?? 'attribution unknown';
     lines.push([`p${i + 1}  ${place(change)}`, change.operation, stat, basis].filter(Boolean).join(' · '));
+    labelled(change.id, INDENT, owner ? `${scope}/${owner}` : scope);
     if (change.patch) for (const line of change.patch.text.replace(/\n$/, '').split(/\r?\n/)) {
       if (!/^Index: /.test(line) && !/^=+$/.test(line)) lines.push(INDENT + line);
     } else lines.push(`${INDENT}patch not recorded${change.patchUnavailable ? `: ${change.patchUnavailable}` : ''}`);

@@ -93,6 +93,10 @@ smallest proof, compare the final reply's claims with the evidence, and stop.
   mean exactly that; do not read them as success.
 - `in worktree bp3 (branch x)` on a change: its path is relative to that linked git worktree, not the project.
 - `in (harness notice)` is a message the harness wrote to wake the agent, not something a person asked.
+- `filtered by <name>: <what it left out> · open <position> --raw for all` under an item: a filter
+  left part of it out. Run that request with `--raw` when the left-out part could matter. A
+  filter runs only when asked for (`--filter test-failures`: a test run without its passing
+  lines) or switched on by the team.
 - `shared copy from …` in a glance header: a teammate's session, imported read-only. `[redacted by sender: …]`
   marks a value the sender removed, not something the agent wrote.
 - `share <share-id> · session <id> · …` under that line: a share, named by its share ID; `fetched for a commit · …`: the team's copy of a teammate's session, evidence for its commits. Use the name the list or error gives (a share ID, or `<recorder>/<id>`) to open one of several.

@@ -275,6 +275,8 @@ guides:
 | `guides.model` | `claude-haiku-5-5` | The model that writes guides. |
 | `guides.turns` | `30` | How many steps the Claude Code writer may take reading the sessions, 5 to 60. |
 | `guides.timeoutSeconds` | `150` | How long one guide may take to write, 30 to 300. |
+| `filters.on` | none | Read filters run on every `wisdom open` in this repository, such as `[test-failures]`; each says what it left out, and `--raw` reads every item whole. See [filters](usage.md#filters). |
+| `filters.files` | none | The team's own filter files, paths from the repository's top. Each person runs one only after `wisdom team trust`, which trusts it by its exact content. |
 | `guides.extra` | none | The team's own words, added after the writer's rules, such as "Name the tests run." Wisdom's check of the guide is the same. |
 | `commits` | none | Written by `wisdom commits deploy`: the [team dashboard](#commits-for-your-team)'s `url`, its `vercelProject` and the `githubApp` it signs in with (`public: true` without one). Read by deploy when run again and by `team delete`. |
 | `guides.command` | Claude Code (`claude -p --model <model>`, with only Wisdom's ledger tool) | Any other writer: it reads the prompt on stdin, prints the guide, and finds the model in `WISDOM_GUIDE_MODEL`. Use it for Codex, Pi, an API key, or a local model. It gets the cited steps already opened (up to 6,000 characters each, 60,000 in all) and may not use tools, so it does not read the rest of the window. The guide names its writer as the command followed by `(model not named)`, since the command picks its own model; set `guides.model` as well and it reads `<model> via <command>`. |

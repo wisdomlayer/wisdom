@@ -228,6 +228,10 @@ export interface Policy {
    * settings are ignored, so every teammate's guides are written the same way. A person still
    * decides whether a model writes theirs (`wisdom guide model on`; off by default). */
   guides?: { model?: string; command?: string; turns?: number; timeoutSeconds?: number; extra?: string };
+  /** Read filters (src/read-filters/): `on` runs these on every `open` here unless it asks
+   * --raw; `files` are the team's own filter files, paths from the repository's top, each run
+   * only after `wisdom team trust` on that machine, by its exact content. */
+  filters?: { on?: string[]; files?: string[] };
 }
 
 /** Every `Wisdom-Record:` line in a commit's message, last first: a squash or a revert can
@@ -278,6 +282,11 @@ export function readPolicy(cwd: string): Policy | undefined {
   if (guides?.turns !== undefined && !(Number.isInteger(guides.turns) && guides.turns >= 5 && guides.turns <= 60)) throw wrong('turns', 'a whole number from 5 to 60');
   if (guides?.timeoutSeconds !== undefined && !(Number.isInteger(guides.timeoutSeconds) && guides.timeoutSeconds >= 30 && guides.timeoutSeconds <= 300)) throw wrong('timeoutSeconds', 'a whole number from 30 to 300');
   if (guides?.extra !== undefined && (typeof guides.extra !== 'string' || guides.extra.length > 2000)) throw wrong('extra', 'text of at most 2,000 characters');
+  const filters = policy.filters;
+  const words = (value: unknown, test: (item: string) => boolean) => value === undefined || Array.isArray(value) && value.every(item => typeof item === 'string' && test(item));
+  if (filters !== undefined && (typeof filters !== 'object' || filters === null || Object.keys(filters).some(key => key !== 'on' && key !== 'files'))) throw new Error(`${file}: filters may hold on and files only.`);
+  if (!words(filters?.on, item => /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(item))) throw new Error(`${file}: filters.on must be a list of filter names, such as [test-failures].`);
+  if (!words(filters?.files, item => /\.m?js$/.test(item) && !path.isAbsolute(item) && !item.split(/[\\/]/).includes('..'))) throw new Error(`${file}: filters.files must be a list of .mjs or .js paths inside the repository.`);
   return policy;
 }
 
@@ -325,6 +334,9 @@ keepReferenced: true        # prune keeps sessions a commit record still points 
 #   timeoutSeconds: 150     # give up on one guide after this long
 #   extra: ""               # the team's own instruction, e.g. "Name the tests run."
 #   command: ""             # another writer: reads the prompt on stdin and prints the guide (needs wisdom team trust)
+# filters:                  # read filters for agents (docs/usage.md#filters); --raw always shows an item whole
+#   on: [test-failures]     # run on every open, labelled where they leave something out
+#   files: []               # the team's own filter files (each person runs them only after: wisdom team trust)
 `);
   return { file, policy, created: true };
 }
