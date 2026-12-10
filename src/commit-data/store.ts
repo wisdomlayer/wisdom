@@ -19,6 +19,11 @@ export type Scope = 'own' | 'team' | 'final';
 /** A version's name: opaque to readers (a git commit's sha in the git-refs store). */
 export type Version = string;
 
+/** One object a version is made of, by the name the store gives it, which is the same in every
+ * place that keeps it: received here, it makes the same version. `parents`: for a version
+ * itself, the versions it builds on (so a store that is not this one can tell what descends). */
+export interface StoredObject { name: string; type: string; bytes: Buffer; parents?: string[] }
+
 /** One pointer to move, all or none with the others (`version` absent: take the item away). */
 export interface ItemChange { kind: Kind; scope: Scope; id: string; version?: Version; old?: Version }
 
@@ -48,4 +53,9 @@ export interface CommitDataStore {
   /** Every item of every kind and scope with its version, under a name of the store's own: what
    * changes when anything kept changes (a build's inputs). */
   fingerprint(): Map<string, Version>;
+  /** Every object these versions are made of, their history included, leaving out what `have`
+   * (versions here) already holds: what a team store that is not this kind carries between clones. */
+  objects(versions: Version[], have?: Version[]): StoredObject[];
+  /** Keep these objects here, under the same names. */
+  receive(objects: StoredObject[]): void;
 }

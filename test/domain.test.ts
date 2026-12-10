@@ -6,6 +6,7 @@ import { settleFinal, settleRecord, type Stored } from '../src/commit-rules/reco
 import { checkRecord } from '../src/commit-rules/check.js';
 import { sessionItems, type AssembledTurn } from '../src/session-model/session.js';
 import { sessionLinks } from '../src/session-model/links.js';
+import { memoryData } from './memory-repos.js';
 import { PLAIN_WRITER } from '../src/team/writer.js';
 import type { CommitRecord, RecordGuide } from '../src/team/commits.js';
 
@@ -147,4 +148,34 @@ test('sessionLinks: each link with its basis', () => {
     'produced r1 -> f2 (observed-during-tool)',
     'produced r1 -> f3 (external-or-unknown)',
   ]);
+});
+
+test('repositories over a store that is not git: own before the team\'s copy, history, and the merge rule on real versions', () => {
+  const data = memoryData();
+  const c = 'c'.repeat(40);
+  const base = data.records.write(JSON.stringify(record()), 'base');
+  data.records.set('team', c, base);
+  assert.equal(data.records.text(c), JSON.stringify(record()));
+  const mine = data.records.put(c, JSON.stringify(record({ guide: guide('mine') })), 'mine', base);
+  assert.deepEqual([...data.records.known()], [[c, mine]]);
+  assert.deepEqual(data.records.history(mine), [mine, base]);
+  assert.deepEqual(data.records.history(mine, base), [mine]);
+  assert.equal(data.records.descends(base, mine), true);
+  assert.equal(data.records.descends(mine, base), false);
+  // The same rule bringRecords asks, on these versions: this one builds on the team's, so it stays.
+  const at = (version: string): Stored => ({ version, record: () => JSON.parse(data.records.at(version)!.toString('utf8')), bytes: () => data.records.at(version) });
+  assert.deepEqual(settleRecord(at(mine), at(base), (a, b) => data.records.descends(a, b)), { do: 'keep' });
+  assert.deepEqual(settleRecord(at(base), at(mine), (a, b) => data.records.descends(a, b)), { do: 'take', guideLost: false });
+  // Links, sessions and the deletion list, the same way.
+  data.links.put(c, '{"from":["a"]}', 'link');
+  assert.equal(data.links.readAll('own').get(c)?.toString('utf8'), '{"from":["a"]}');
+  const s = data.sessions.write({ 'session.wisdom-share': Buffer.from('share'), 'meta.json': '{}' }, 'session');
+  data.sessions.set('team', 'rec/s1', s);
+  assert.equal(data.sessions.file(data.sessions.list('team').get('rec/s1')!, 'session.wisdom-share')?.toString('utf8'), 'share');
+  data.sessions.drop('team', 'rec/s1');
+  assert.equal(data.sessions.list('team').size, 0);
+  data.deletions.set(data.deletions.write('[]', 'none'));
+  assert.equal(data.deletions.read()?.toString('utf8'), '[]');
+  // A pointer moves only from where the caller last saw it.
+  assert.throws(() => data.records.set('own', c, base, 'not-there'), /moved/);
 });

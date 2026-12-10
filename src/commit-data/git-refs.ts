@@ -1,5 +1,5 @@
 import { catFiles, commitFiles, deleteRef, git, gitText, isAncestor, listRefs, readFile, resolve, setRef, setRefs } from '../team/gitrefs.js';
-import type { CommitDataStore, ItemChange, Kind, Scope, Version } from './store.js';
+import type { CommitDataStore, ItemChange, Kind, Scope, StoredObject, Version } from './store.js';
 
 /** Commit data kept as hidden refs in the developer's own clone, as Wisdom has always kept it.
  * Nothing here touches a branch, the index or the working tree: each version is a small commit
@@ -51,6 +51,29 @@ export function gitRefsStore(project: string): CommitDataStore {
     history: (version, notIn) => gitText(project, ['rev-list', version, ...(notIn ? [`^${notIn}`] : [])]).split('\n').filter(Boolean),
     descends: (older, newer) => isAncestor(project, older, newer),
     fingerprint: () => listRefs(project, 'refs/wisdom/'),
+    objects: (versions, have = []) => {
+      if (!versions.length) return [];
+      const names = gitText(project, ['rev-list', '--objects', '--stdin'], { input: [...versions, ...have.map(v => `^${v}`)].join('\n') + '\n' })
+        .split('\n').filter(Boolean).map(line => line.split(' ')[0]);
+      if (!names.length) return [];
+      const out = git(project, ['cat-file', '--batch'], { input: names.join('\n') + '\n' });
+      const found: StoredObject[] = [];
+      for (let at = 0, k = 0; k < names.length; k++) {
+        const end = out.indexOf(0x0a, at);
+        const [name, type, size] = out.subarray(at, end).toString('utf8').split(' ');
+        const bytes = Buffer.from(out.subarray(end + 1, end + 1 + Number(size)));
+        at = end + 1 + Number(size) + 1;
+        const parents = type === 'commit' ? [...bytes.toString('utf8').split('\n\n')[0].matchAll(/^parent ([0-9a-f]+)$/gm)].map(m => m[1]) : undefined;
+        found.push({ name, type, bytes, ...(parents ? { parents } : {}) });
+      }
+      return found;
+    },
+    receive: objects => {
+      for (const object of objects) {
+        const name = gitText(project, ['hash-object', '-t', object.type, '-w', '--stdin'], { input: object.bytes });
+        if (name !== object.name) throw new Error(`An object received as ${object.name} reads as ${name} here: not kept.`);
+      }
+    },
   };
 }
 
