@@ -7,7 +7,7 @@ import { view } from '../read/views.js';
 import { agentWork, explainsAll, projectOf, type CommitRecord, type RecordGuide } from './commits.js';
 import { plainWritten } from './writer.js';
 import { problemSummary } from './plain.js';
-import { FETCHED_LINKS, FETCHED_RECORDS, FINAL_RECORDS, git, gitError, gitIdentity, gitText, isAncestor, listRefs, oldPolicyNote, readPolicy, recordIds, recordRef, recorderId, teamCommit, refExists,
+import { FETCHED_LINKS, FETCHED_RECORDS, FINAL_RECORDS, git, gitError, gitIdentity, gitText, listRefs, oldPolicyNote, readPolicy, recordIds, recordRef, recorderId, teamCommit, refExists,
   refSafe, remoteRef, sessionRef, trusted, type Policy } from './gitrefs.js';
 import { addedTo, carriedRecords, followLinks, linkRef, linkWords, loadLinks, readLink } from './links.js';
 import { writeJson } from '../storage/ledger.js';
@@ -102,10 +102,10 @@ function bringRecords(project: string, fetch: () => void, commits?: Iterable<str
     const their_ = recordAt(project, their), our_ = recordAt(project, our);
     const take = () => {
       changes.push({ scope: 'own', commit, version: their, old: our });
-      if (our_?.guide && our_.guide.text !== their_?.guide?.text && !isAncestor(project, our, their!)) lost.push(commit);
+      if (our_?.guide && our_.guide.text !== their_?.guide?.text && !records.descends(our, their!)) lost.push(commit);
     };
-    if (passed(their_?.guide) || isAncestor(project, our, their)) take();
-    else if (isAncestor(project, their, our)) continue;
+    if (passed(their_?.guide) || records.descends(our, their)) take();
+    else if (records.descends(their, our)) continue;
     else if (their_ && passed(our_?.guide)) {
       const { guideMissing: _, ...rest } = their_;
       changes.push({ scope: 'own', commit, old: our, version: records.write(JSON.stringify({ ...rest, guide: our_!.guide }, null, 2) + '\n', `wisdom record for ${commit}`, their) });
