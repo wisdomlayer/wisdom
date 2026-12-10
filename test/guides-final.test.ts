@@ -105,13 +105,13 @@ process.stdin.on('end', async () => {
 
 test('a guide is replaced freely before its push, goes with it, and is final after it', { skip: !hasGit }, () => team(async t => {
   const sha = await t.commit();
-  guideCommit(t.alice.data, sha);
+  await guideCommit(t.alice.data, sha);
   assert.equal(t.summary(t.local(sha)), '2');
   assert.equal(t.local(sha).guide.by, 'alice');
   t.push();
   assert.equal(t.summary(t.remote(sha)), '2');
   const before = resolve(t.alice.dir, recordRef(sha));
-  assert.throws(() => guideCommit(t.alice.data, sha), /already has a guide, by .* for alice, .* It passed its check and was pushed, so it is final\.$/);
+  await assert.rejects(guideCommit(t.alice.data, sha), /already has a guide, by .* for alice, .* It passed its check and was pushed, so it is final\.$/);
   assert.equal(resolve(t.alice.dir, recordRef(sha)), before);
   assert.match(t.push(), /0 commit records/);
 }));
@@ -120,17 +120,17 @@ test('a missing guide added after the push reaches the remote and a teammate, an
   const sha = await t.commit();
   t.push();
   assert.equal(t.remote(sha).guide, undefined);
-  const before = prCheck(t.alice.dir, `${sha}~1..${sha}`);
+  const before = await prCheck(t.alice.dir, `${sha}~1..${sha}`);
   assert.equal(before.ok, false);
   assert.match(before.text, /agent work without a guide[^]*^to fix a guide: someone with its sessions recorded runs wisdom guide <commit>/m);
   t.setMode('ok');
-  guideCommit(t.alice.data, sha);
+  await guideCommit(t.alice.data, sha);
   await t.fetch();
   assert.equal(t.summary(t.local(sha)), '1', 'a fetch keeps the guide the remote lacks');
   t.push();
   assert.equal(t.summary(t.remote(sha)), '1');
   const bob = person(t.root, 'bob', t.origin, true);
-  const check = prCheck(bob.dir, `${sha}~1..${sha}`);
+  const check = await prCheck(bob.dir, `${sha}~1..${sha}`);
   assert.equal(check.ok, true, check.text);
   assert.match(check.text, /^warning: 1 guide written by a model, so it may be wrong/m);
   assert.equal(t.summary(t.local(sha, bob.dir)), '1');
@@ -140,18 +140,18 @@ test('a guide that failed its check fails CI and can be replaced after its push'
   const sha = await t.commit();
   assert(t.local(sha).guide.problems.length);
   t.push();
-  assert.equal(prCheck(t.alice.dir, `${sha}~1..${sha}`).ok, false);
+  assert.equal((await prCheck(t.alice.dir, `${sha}~1..${sha}`)).ok, false);
   t.setMode('ok');
-  guideCommit(t.alice.data, sha);
+  await guideCommit(t.alice.data, sha);
   t.push();
   assert.deepEqual(t.remote(sha).guide.problems, []);
-  assert.equal(prCheck(t.alice.dir, `${sha}~1..${sha}`).ok, true);
+  assert.equal((await prCheck(t.alice.dir, `${sha}~1..${sha}`)).ok, true);
 }, 'bad'));
 
 test('a failing new guide never takes the place of one that passed', { skip: !hasGit }, () => team(async t => {
   const sha = await t.commit();
   t.setMode('bad');
-  assert.throws(() => guideCommit(t.alice.data, sha), /did not pass its check .* so the one already there stays/);
+  await assert.rejects(guideCommit(t.alice.data, sha), /did not pass its check .* so the one already there stays/);
   assert.equal(t.summary(t.local(sha)), '1');
 }));
 
@@ -162,15 +162,15 @@ test('by default no model runs: a plain guide, which passes CI with a warning an
   // Guides stored before 0.6.2 carry the older label.
   assert(plainWritten({ writer: 'Wisdom, no model (wisdom guide off)' }) && !plainWritten({ writer: 'claude-haiku-5-5 via Claude Code' }));
   t.push();
-  const check = prCheck(t.alice.dir, `${sha}~1..${sha}`);
+  const check = await prCheck(t.alice.dir, `${sha}~1..${sha}`);
   assert.equal(check.ok, true, check.text);
   assert.match(check.text, /^warning: 1 guide built from the record with no model/m);
-  assert.throws(() => guideCommit(t.alice.data, sha), /so it is final/);
+  await assert.rejects(guideCommit(t.alice.data, sha), /so it is final/);
   // Asked for before the push, a model's guide takes the plain one's place.
   const next = await t.commit();
-  guideCommit(t.alice.data, next, { model: true });
+  await guideCommit(t.alice.data, next, { model: true });
   // and a plain one never takes a passing model's place.
-  assert.throws(() => guideCommit(t.alice.data, next), /a plain one does not replace it/);
+  await assert.rejects(guideCommit(t.alice.data, next), /a plain one does not replace it/);
   t.push();
   assert.equal(t.summary(t.remote(next)), '1');
 }, 'ok', false));
@@ -188,7 +188,7 @@ test('a passing guide on the remote wins over one written here, and the push say
   t.setMode('ok');
   // Written while the remote could not be asked.
   t.alice.git('remote', 'set-url', 'origin', path.join(t.root, 'nowhere.git'));
-  guideCommit(t.alice.data, sha);
+  await guideCommit(t.alice.data, sha);
   t.alice.git('remote', 'set-url', 'origin', t.origin);
   assert.equal(t.summary(t.local(sha)), '1');
   assert.match(t.push(), new RegExp(`${sha.slice(0, 12)} already had a final guide on origin, so that one stays and yours was dropped`));
@@ -206,7 +206,7 @@ test('two versions without a final guide: the passing one written here goes on t
   bob.git('push', '-q', 'origin', `${other}:${t.remoteName(sha)}`);
   t.setMode('ok');
   t.alice.git('remote', 'set-url', 'origin', path.join(t.root, 'nowhere.git'));
-  guideCommit(t.alice.data, sha);
+  await guideCommit(t.alice.data, sha);
   t.alice.git('remote', 'set-url', 'origin', t.origin);
   t.push();
   assert.equal(t.summary(t.remote(sha)), '1');
@@ -218,7 +218,7 @@ test('a final record changed on the remote with plain git: a clone that saw it k
   const sha = await t.commit();
   t.push();
   const bob = person(t.root, 'bob', t.origin, true);
-  prCheck(bob.dir, `${sha}~1..${sha}`);
+  await prCheck(bob.dir, `${sha}~1..${sha}`);
   const changed = { ...t.remote(sha), guide: { ...t.remote(sha).guide, text: '## Summary\nGuide number 99.\n' } };
   bob.git('push', '-q', '-f', 'origin', `${commitFiles(bob.dir, { 'record.json': JSON.stringify(changed) }, 'changed')}:${t.remoteName(sha)}`);
   const next = await t.commit();
@@ -226,7 +226,7 @@ test('a final record changed on the remote with plain git: a clone that saw it k
   assert.equal(t.summary(t.local(sha)), '1');
   assert.equal(t.summary(t.remote(sha)), '99', 'nothing is pushed over it');
   assert.equal(t.summary(t.remote(next)), '2', 'other records still go');
-  prCheck(bob.dir, `${sha}~1..${sha}`);
+  await prCheck(bob.dir, `${sha}~1..${sha}`);
   assert.equal(t.summary(t.local(sha, bob.dir)), '1');
   assert.ok(resolve(bob.dir, `${FETCHED_RECORDS}${sha}`));
 }));
@@ -235,7 +235,7 @@ test('a git pull with team sync on cannot replace a final guide this clone saw, 
   const sha = await t.commit();
   t.push();
   const bob = person(t.root, 'bob', t.origin, true);
-  prCheck(bob.dir, `${sha}~1..${sha}`);
+  await prCheck(bob.dir, `${sha}~1..${sha}`);
   setSync(t.alice.dir, true);
   setSync(bob.dir, true);
   const eve = person(t.root, 'eve', t.origin, true);
@@ -249,8 +249,8 @@ test('a git pull with team sync on cannot replace a final guide this clone saw, 
   await t.commit();
   for (const said of [t.push(), t.push()]) assert.match(said, new RegExp(`the record of ${sha.slice(0, 12)} on origin was changed after its guide was final`));
   assert.equal(t.summary(t.local(sha)), '1');
-  assert.throws(() => guideCommit(t.alice.data, sha), /so it is final/);
-  prCheck(bob.dir, `${sha}~1..${sha}`);
+  await assert.rejects(guideCommit(t.alice.data, sha), /so it is final/);
+  await prCheck(bob.dir, `${sha}~1..${sha}`);
   assert.equal(t.summary(t.local(sha, bob.dir)), '1');
 }));
 
@@ -275,23 +275,23 @@ test('a secret in a guide added after the push is redacted in every version the 
   const sha = await t.commit();
   t.push();
   t.setMode('secret');
-  guideCommit(t.alice.data, sha);
+  await guideCommit(t.alice.data, sha);
   assert.match(t.local(sha).guide.text, new RegExp(SECRET));
   t.push();
   assert.equal(t.summary(t.remote(sha)), '1');
   const all = execFileSync('git', ['log', '-p', '--format=%H', t.remoteName(sha)], { cwd: t.origin, encoding: 'utf8' });
   assert.doesNotMatch(all, new RegExp(SECRET));
-  assert.throws(() => guideCommit(t.alice.data, sha), /so it is final/);
+  await assert.rejects(guideCommit(t.alice.data, sha), /so it is final/);
 }, 'fail'));
 
 test('a push waits for a guide being written, and a second writer is refused meanwhile', { skip: !hasGit }, () => team(async t => {
   const sha = await t.commit();
   t.setMode('slow');
   const module = new URL('../src/team/githooks.js', import.meta.url).href;
-  const child = spawn(process.execPath, ['--input-type=module', '-e', `const { guideCommit } = await import(${JSON.stringify(module)}); guideCommit(${JSON.stringify(t.alice.data)}, ${JSON.stringify(sha)});`], { windowsHide: true, stdio: 'ignore' });
+  const child = spawn(process.execPath, ['--input-type=module', '-e', `const { guideCommit } = await import(${JSON.stringify(module)}); await guideCommit(${JSON.stringify(t.alice.data)}, ${JSON.stringify(sha)});`], { windowsHide: true, stdio: 'ignore' });
   const ended = new Promise(done => child.on('exit', done));
   for (let waited = 0; waited < 20_000 && !fs.existsSync(path.join(t.alice.data, 'jobs', sha)); waited += 50) await new Promise(done => setTimeout(done, 50));
-  assert.throws(() => guideCommit(t.alice.data, sha), /A guide is already being written/);
+  await assert.rejects(guideCommit(t.alice.data, sha), /A guide is already being written/);
   assert.match(t.push(), /waiting for 1 commit guide/);
   await ended;
   assert.equal(t.summary(t.remote(sha)), '2');
@@ -340,7 +340,7 @@ test('wisdom guide --ignore, plain and by a model: the session is listed with it
   t.push();
   assert.match(t.remote(sha).guide.text, line);
   assert.match(execFileSync('git', ['ls-remote', t.origin, 'refs/wisdom/*'], { encoding: 'utf8' }), /\/noisy-session-2$/m);
-  assert.equal(prCheck(t.alice.dir, `${sha}~1..${sha}`).ok, true);
+  assert.equal((await prCheck(t.alice.dir, `${sha}~1..${sha}`)).ok, true);
 
   // The switch, and the name the setting had before 0.6.2.
   assert.equal(run('model', 'on').status, 0);

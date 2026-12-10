@@ -138,7 +138,7 @@ test('golden: the ledger\'s default replies for one fixed session and its commit
   } finally { await daemon.close(); fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('golden: the Commits builder\'s data and the PR check for the Commits test repository', { skip: !hasGit }, () => {
+test('golden: the Commits builder\'s data and the PR check for the Commits test repository', { skip: !hasGit }, async () => {
   const restore = fixedDates();
   try {
     const f = fixture();
@@ -154,8 +154,8 @@ test('golden: the Commits builder\'s data and the PR check for the Commits test 
     fs.writeFileSync(path.join(f.dir, 'wisdom-team.yaml'), 'version: 1\nrepoId: golden-repo-id\n');
     execFileSync('git', ['push', '-q', remote, 'refs/wisdom/records/*:refs/wisdom/golden-repo-id/records/*', 'refs/wisdom/links/*:refs/wisdom/golden-repo-id/links/*'],
       { cwd: f.dir, windowsHide: true, stdio: 'pipe' });
-    golden('check-main', prCheck(f.dir, `${f.teamOn}..main`, remote).text, roots);
-    golden('check-branch', prCheck(f.dir, 'main..feat/x', remote).text, roots);
+    golden('check-main', (await prCheck(f.dir, `${f.teamOn}..main`, remote)).text, roots);
+    golden('check-branch', (await prCheck(f.dir, 'main..feat/x', remote)).text, roots);
     fs.rmSync(remote, { recursive: true, force: true });
     fs.rmSync(f.dir, { recursive: true, force: true });
   } finally { restore(); }

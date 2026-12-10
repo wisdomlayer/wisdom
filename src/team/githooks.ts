@@ -5,7 +5,7 @@ import { attribute } from '../commit-rules/attribution.js';
 import { ReadStore } from '../storage/readstore.js';
 import { startDetached } from '../service/client.js';
 import { agentWork, readCommit, type CommitRecord, type RecordGuide } from './commits.js';
-import { FETCHED_RECORDS, git, gitIdentity, gitText, oldPolicyNote, patchId, readPolicy, recordIds, recordRef, recorderId, remoteRef, teamCommit, type Policy } from './gitrefs.js';
+import { git, gitIdentity, gitText, oldPolicyNote, patchId, readPolicy, recordIds, recorderId, teamCommit, type Policy } from './gitrefs.js';
 import { commitData } from '../commit-data/index.js';
 import { bin } from './hookfiles.js';
 import { writeGuide } from './writer.js';
@@ -13,7 +13,7 @@ import { modelOn } from './guides.js';
 import { readIgnored } from './plain.js';
 import { plainWritten } from './writer.js';
 import { problemSummary, writtenBy } from './plain.js';
-import { fetchOnly, finalGuide, passed, push, pushHistory, pushLinks, remoteRefs, type PushResult } from './team.js';
+import { bring, finalGuide, passed, push, pushHistory, pushLinks, teamIndex, type PushResult } from './team.js';
 import { parseRewrites, writeLink } from './links.js';
 
 export { HOOKS, hooksDir, hooksInstalled, hookStates, installHooks, LOCAL_HOOKS, postCommitInstalled, removeHooks } from './hookfiles.js';
@@ -202,7 +202,7 @@ function madeHere(project: string, sha: string): boolean {
  * for it and a second writer is refused. A commit of yours whose job after the commit died gets its
  * record kept now (`record kept later`). It refuses, and writes nothing, when the commit has
  * no record and is not yours, has no agent work, or a session it must read is no longer here. */
-export function guideCommit(dataDir: string, ref: string, options: { model?: boolean; ignore?: string[] } = {}): CommitRecord {
+export async function guideCommit(dataDir: string, ref: string, options: { model?: boolean; ignore?: string[] } = {}): Promise<CommitRecord> {
   const project = path.dirname(dataDir);
   let sha: string;
   try { sha = gitText(project, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]); } catch { throw new Error(`${ref} is not a commit here.`); }
@@ -214,8 +214,8 @@ export function guideCommit(dataDir: string, ref: string, options: { model?: boo
     // Ask the remote what it holds. Where it cannot be asked, what this clone last saw decides,
     // and a final guide there still wins at the next push.
     try {
-      const remote = policy.remote ?? 'origin', refs = remoteRefs(project, remote, policy);
-      fetchOnly(project, remote, refs, [[remoteRef(policy.repoId, recordRef(sha)), `${FETCHED_RECORDS}${sha}`]]);
+      const { remote, index } = await teamIndex(project, policy);
+      await bring(project, remote, index, [{ kind: 'record', id: sha }]);
     } catch { /* offline, or no such remote */ }
     const final = finalGuide(project, sha);
     if (final) throw new Error(`${short} already has a guide, by ${writtenBy(final)}${final.by ? ` for ${final.by}` : ''}, ${final.writtenAt.slice(0, 16).replace('T', ' ')}Z. It passed its check and was pushed, so it is final.`);
@@ -316,10 +316,10 @@ export function parsePushed(input: string): string[] | undefined {
 }
 
 /** One attempt to send the waiting links. Clears the outbox when nothing is left to send. */
-export function sendQueuedLinks(dataDir: string): { sent: number } | { failed: string } {
+export async function sendQueuedLinks(dataDir: string): Promise<{ sent: number } | { failed: string }> {
   const project = path.dirname(dataDir);
   try {
-    const { links } = pushLinks(project, undefined, readOutbox(dataDir)?.tips);
+    const { links } = await pushLinks(project, undefined, readOutbox(dataDir)?.tips);
     fs.rmSync(outboxFile(dataDir), { force: true });
     jobLine(dataDir, `links outbox · ${links} link${links === 1 ? '' : 's'} sent`);
     return { sent: links };
@@ -344,7 +344,7 @@ export function pushNotes(result: Pick<PushResult, 'lost' | 'changed' | 'remote'
 /** `wisdom githook <name>`: what each hook does. It never throws: a hook must not fail git.
  * `input` is what git gave the hook on stdin (post-rewrite's old and new shas, pre-push's refs
  * being pushed); read here when not given. */
-export function runGitHook(name: string, args: string[], dataDir: string, log: (line: string) => void = line => process.stderr.write(line + '\n'), input?: string): void {
+export async function runGitHook(name: string, args: string[], dataDir: string, log: (line: string) => void = line => process.stderr.write(line + '\n'), input?: string): Promise<void> {
   const project = path.dirname(dataDir);
   try {
     // Local mode runs only what `wisdom guide model on` installed: the job after each commit. A job
@@ -388,7 +388,7 @@ export function runGitHook(name: string, args: string[], dataDir: string, log: (
         sleep(wait);
         // A push in the meantime sent them and cleared the outbox: nothing left to do.
         if (!readOutbox(dataDir)) return;
-        if ('sent' in sendQueuedLinks(dataDir)) return;
+        if ('sent' in await sendQueuedLinks(dataDir)) return;
       }
       const left = readOutbox(dataDir);
       if (left) fs.writeFileSync(outboxFile(dataDir), JSON.stringify({ ...left, pid: undefined }));
@@ -418,13 +418,13 @@ export function runGitHook(name: string, args: string[], dataDir: string, log: (
       const store = new ReadStore(dataDir);
       try {
         let result: PushResult;
-        try { result = push(store, dataDir, remote, tips); }
+        try { result = await push(store, dataDir, remote, tips); }
         catch (error) {
           // The push stopped part way (the remote could not be reached, or refused the sessions).
           // Links go first, so they may be there already; one quick try says, and any still
           // waiting go to the outbox, retried in the background.
           if (commitData(project).links.list('own').size) {
-            try { pushLinks(project, remote, tips); } catch (linkError) { queueLinks(dataDir, linkError instanceof Error ? linkError.message : String(linkError), tips); }
+            try { await pushLinks(project, remote, tips); } catch (linkError) { queueLinks(dataDir, linkError instanceof Error ? linkError.message : String(linkError), tips); }
           }
           throw error;
         }

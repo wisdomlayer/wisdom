@@ -178,10 +178,10 @@ export async function startDaemon(dataDir: string, port = 7434, options: { dashb
       if (url.pathname === '/team') {
         const { action, remote, session } = (input ?? {}) as { action?: string; remote?: string; session?: string };
         watcher.poll(true);
-        if (action === 'push') { send(200, push(captures, dataDir, remote)); return; }
-        if (action === 'fetch') { const result = fetchTeam(captures, library, dataDir, remote); forgetSearched(); send(200, result); return; }
-        if (action === 'delete' && session) { send(200, { key: deleteTeamSession(captures, dataDir, session, remote) }); return; }
-        if (action === 'prune') { send(200, { removed: prune(captures, remote) }); return; }
+        if (action === 'push') { send(200, await push(captures, dataDir, remote)); return; }
+        if (action === 'fetch') { const result = await fetchTeam(captures, library, dataDir, remote); forgetSearched(); send(200, result); return; }
+        if (action === 'delete' && session) { send(200, { key: await deleteTeamSession(captures, dataDir, session, remote) }); return; }
+        if (action === 'prune') { send(200, { removed: await prune(captures, remote) }); return; }
         throw new Error('Use action push, fetch, delete (with session) or prune.');
       }
       if (url.pathname === '/delete') { const result = deleteSessions(captures, input); forgetSearched(); send(200, result); return; }

@@ -2,6 +2,11 @@ import { recordIds } from './gitrefs.js';
 import { commitData } from '../commit-data/index.js';
 import { explainsAll, type CommitRecord } from './commits.js';
 
+/** A commit's record as text: this clone's own, else a copy `git pull` brought. */
+export function recordText(cwd: string, commit: string): string | undefined {
+  return commitData(cwd).records.text(commit);
+}
+
 /** Commit links: how a commit that git or GitHub rewrote finds the records of the commits it
  * came from. An amend, a rebase, a squash or rebase merge on GitHub, a history cleanup: each
  * gives the work a new sha, and records are kept by sha. A link says "this commit came from

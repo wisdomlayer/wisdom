@@ -1,10 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { FETCHED_RECORDS, git, gitError, gitText, patchId, remoteRef, topLevel, type Policy } from './gitrefs.js';
+import { FETCHED_RECORDS, git, gitError, gitText, patchId, topLevel, type Policy } from './gitrefs.js';
 import { commitData } from '../commit-data/index.js';
-import { linkRef, pairCommits, parseCommitMap, readLink, writeLink, type CommitLink } from './links.js';
+import { pairCommits, parseCommitMap, readLink, writeLink, type CommitLink } from './links.js';
 import { githubApi, type GitHubApi, type PullRequest } from './github.js';
-import { FETCHED, fetchAllRecords, fetchRecordsOf, policyOrThrow, remoteRefs, sessionKey } from './team.js';
+import { FETCHED, fetchAllRecords, fetchRecordsOf, policyOrThrow, sessionKey, teamIndex } from './team.js';
+import type { TeamIndex } from './team-store/index.js';
 import type { CommitRecord } from './commits.js';
 import { wisdomVersion } from '../setup/doctor.js';
 
@@ -67,7 +68,7 @@ function recordsByPatchId(project: string, skip: Set<string>): Map<string, strin
 /** A pull request from a fork: its contributor could push Wisdom's refs only to the fork. Copy
  * the records of its commits, and the sessions they name, into this repository's remote, sessions
  * first, so a record never names a session the remote lacks. Returns how many records came. */
-function copyFromFork(project: string, remote: string, policy: Policy, refs: Map<string, string>, pull: PullRequest, commits: string[], lines: string[]): number {
+function copyFromFork(project: string, remote: string, policy: Policy, refs: TeamIndex, pull: PullRequest, commits: string[], lines: string[]): number {
   const fork = pull.fork!;
   const base = `refs/wisdom/${policy.repoId}/`;
   let listed: Map<string, string>;
@@ -77,7 +78,7 @@ function copyFromFork(project: string, remote: string, policy: Policy, refs: Map
   } catch (error) { lines.push(`PR #${pull.number} came from the fork ${fork.fullName}, which could not be read: ${gitError(error)}`); return 0; }
   // Not those this repository's remote has already: only what is in question is fetched, so
   // its records of them may not be here.
-  const wanted = commits.filter(commit => listed.has(`${base}records/${commit}`) && !refs.has(`${base}records/${commit}`) && !commitData(project).records.read('own', commit));
+  const wanted = commits.filter(commit => listed.has(`${base}records/${commit}`) && !refs.has({ kind: 'record', id: commit }) && !commitData(project).records.read('own', commit));
   if (!wanted.length) { lines.push(`PR #${pull.number} came from the fork ${fork.fullName}, which has no Wisdom records of its commits`); return 0; }
   git(project, ['fetch', '--no-tags', '--no-prune', '--quiet', fork.cloneUrl, ...wanted.map(commit => `+${base}records/${commit}:refs/wisdom/records/${commit}`)]);
   const keys = [...new Set(wanted.flatMap(commit => parseRecord(commitData(project).records.text(commit))?.sessions.filter(s => s.recorder).map(s => sessionKey(s.recorder!, s.id)) ?? []))]
@@ -93,7 +94,7 @@ function copyFromFork(project: string, remote: string, policy: Policy, refs: Map
 
 /** Ask GitHub about the commits nobody linked, and link those a merged pull request made.
  * Returns the commits it linked. */
-async function linkPullRequests(project: string, remote: string, policy: Policy, refs: Map<string, string>, api: GitHubApi, open: string[], write: (link: Omit<CommitLink, 'kind' | 'version' | 'writtenAt' | 'writer'>) => void, lines: string[]): Promise<Set<string>> {
+async function linkPullRequests(project: string, remote: string, policy: Policy, refs: TeamIndex, api: GitHubApi, open: string[], write: (link: Omit<CommitLink, 'kind' | 'version' | 'writtenAt' | 'writer'>) => void, lines: string[]): Promise<Set<string>> {
   const linked = new Set<string>();
   const byPull = new Map<number, { pull: PullRequest; mains: string[] }>();
   for (const sha of open) {
@@ -132,13 +133,13 @@ async function linkPullRequests(project: string, remote: string, policy: Policy,
 export async function relink(cwd: string, options: { range?: string; commitMap?: string; remote?: string; env?: NodeJS.ProcessEnv }): Promise<RelinkResult> {
   const project = topLevel(cwd);
   const policy = policyOrThrow(project);
-  const remote = options.remote ?? policy.remote ?? 'origin';
   const env = options.env ?? process.env;
   if (!options.range && !options.commitMap) throw new Error('Use: wisdom team relink --range <base>..<head>, or --commit-map <git filter-repo\'s commit-map file>');
   const writer = env.GITHUB_ACTIONS === 'true' ? 'github-actions' : 'wisdom team relink';
   // Only what is in question (policy 5.22): the records and links of the commits named, never
   // the team's whole history and never a session.
-  const listed = remoteRefs(project, remote, policy);
+  const { remote: store, index: listed } = await teamIndex(project, policy, options.remote);
+  const remote = store.name;
   const lines: string[] = [];
   const written: string[] = [];
   const write = (link: Omit<CommitLink, 'kind' | 'version' | 'writtenAt' | 'writer'>) => {
@@ -150,7 +151,7 @@ export async function relink(cwd: string, options: { range?: string; commitMap?:
     try { text = fs.readFileSync(options.commitMap, 'utf8'); } catch (error) { throw new Error(`Cannot read ${options.commitMap}: ${error instanceof Error ? error.message : error}`); }
     let count = 0;
     const pairs = parseCommitMap(text);
-    fetchRecordsOf(project, remote, policy, listed, pairs.map(([old]) => old), 0);
+    await fetchRecordsOf(project, store, listed, pairs.map(([old]) => old), 0);
     for (const [old, next] of pairs) {
       // Only commits with something to point to: filter-repo lists Wisdom's own ref commits too.
       if (!commitData(project).records.text(old) && !readLink(project, old)) continue;
@@ -162,7 +163,7 @@ export async function relink(cwd: string, options: { range?: string; commitMap?:
 
   if (options.range) {
     const commits = rangeCommits(project, options.range, lines);
-    fetchRecordsOf(project, remote, policy, listed, commits, 0);
+    await fetchRecordsOf(project, store, listed, commits, 0);
     const records = commitData(project).records;
     const open =commits.filter(sha => !records.text(sha) && !readLink(project, sha));
     lines.push(`${commits.length} commit${commits.length === 1 ? '' : 's'} in ${options.range}, ${open.length} with neither a record nor a link`);
@@ -177,7 +178,7 @@ export async function relink(cwd: string, options: { range?: string; commitMap?:
     if (left.length) {
       // "The same change as a recorded commit anywhere" can be answered only by reading every
       // record: they all come now, never a session.
-      fetchAllRecords(project, remote, policy, listed);
+      await fetchAllRecords(project, store, listed);
       const onBranch = new Set(gitText(project, ['rev-list', '--max-count=5000', commits.at(-1)!]).split('\n'));
       const index = recordsByPatchId(project, onBranch);
       for (const sha of left) {
@@ -189,10 +190,11 @@ export async function relink(cwd: string, options: { range?: string; commitMap?:
     }
   }
 
-  const refs = [...new Set(written)].map(linkRef);
+  const own = commitData(project).links;
+  const refs = [...new Set(written)].map(commit => ({ kind: 'link' as const, id: commit, version: own.version('own', commit)! }));
   if (refs.length) {
-    try { git(project, ['push', '--quiet', '--no-verify', remote, ...refs.map(ref => `${ref}:${remoteRef(policy.repoId, ref)}`)]); }
-    catch (error) { throw new Error(`${refs.length} link${refs.length === 1 ? ' was' : 's were'} written here but could not be pushed to ${remote}: ${gitError(error)}. Run wisdom team relink again, or push them with: wisdom team push`); }
+    try { await store.send(refs); }
+    catch (error) { throw new Error(`${refs.length} link${refs.length === 1 ? ' was' : 's were'} written here but could not be pushed to ${remote}: ${error instanceof Error ? error.message : error}. Run wisdom team relink again, or push them with: wisdom team push`); }
   }
   lines.push(`${refs.length} link${refs.length === 1 ? '' : 's'} written and pushed to ${remote}`);
   return { remote, lines, written: refs.length, pushed: refs.length };

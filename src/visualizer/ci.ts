@@ -17,7 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { listRefs, refExists, topLevel } from '../team/gitrefs.js';
-import { fetchRefs, policyOrThrow } from '../team/team.js';
+import { bringEverything, policyOrThrow, teamIndex } from '../team/team.js';
 import { defaultBranch } from '../team/relink.js';
 import { githubApi } from '../team/github.js';
 import { buildData, writeData } from './build.js';
@@ -36,12 +36,13 @@ export async function buildTeam(cwd: string, options: { out?: string; public?: b
   let policy;
   try { policy = policyOrThrow(project); }
   catch (error) { throw new Error(`The team's Commits dashboard is built from a team-mode repository, one with wisdom-team.yaml: ${error instanceof Error ? error.message : error}`); }
-  const remote = options.remote ?? policy.remote ?? 'origin';
+  const { remote: store, index } = await teamIndex(project, policy, options.remote);
+  const remote = store.name;
   const out = path.resolve(project, options.out ?? '.wisdom-commits');
   const lines: string[] = [];
 
   // 1. Everything the remote holds for Wisdom; the builder reads it all.
-  const refs = fetchRefs(project, remote, policy);
+  const refs = await bringEverything(project, store, index);
   lines.push(`Read ${refs.size} Wisdom ref${refs.size === 1 ? '' : 's'} from ${remote}`);
 
   const main = options.main ?? defaultBranch(project, remote);

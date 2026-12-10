@@ -113,7 +113,7 @@ test('team mode: every commit gets its link line, a model writes the guide after
     // wisdom guide <commit> has the writer write it again, as a new version of the record's ref.
     const versions = () => Number(alice.git('rev-list', '--count', recordRef(sha)));
     const before = versions();
-    assert.match(guideCommit(alice.data, sha).guide!.writer, / \(model not named\)$/);
+    assert.match((await guideCommit(alice.data, sha)).guide!.writer, / \(model not named\)$/);
     assert.equal(versions(), before + 1);
 
     const own = (await call(daemon.connection, '/ledger', { glance: true, commit: 'HEAD' })).text;
@@ -141,7 +141,7 @@ test('team mode: every commit gets its link line, a model writes the guide after
     setSync(bob.dir, false);
     assert.equal((await call(bobDaemon.connection, '/team', { action: 'fetch' })).imported.length, 1);
     assert.match((await call(bobDaemon.connection, '/ledger', { glance: true, commit: sha })).text, /^ {4}@@ -2,1 \+2,1 @@ {2}t1\/c1 in session alice-se$/m);
-    const check = prCheck(bob.dir, `${base}..${sha}`);
+    const check = await prCheck(bob.dir, `${base}..${sha}`);
     assert.equal(check.ok, true, check.text);
     assert.match(check.text, /^ {4}agent work · guide by .* \(model not named\) · 1 sessions$/m);
     bob.git('checkout', '-q', '-b', 'squashed', base);
@@ -150,7 +150,7 @@ test('team mode: every commit gets its link line, a model writes the guide after
     const squashed = (await call(bobDaemon.connection, '/ledger', { glance: true, commit: 'HEAD' })).text;
     assert.match(squashed, /its message carries 1 recorded commit through their Wisdom-Record lines/);
     assert.match(squashed, /^ {4}@@ -2,1 \+2,1 @@ {2}t1\/c1 in session alice-se$/m);
-    assert.match(prCheck(bob.dir, `${base}..HEAD`).text, /carries 1 recorded commit/);
+    assert.match((await prCheck(bob.dir, `${base}..HEAD`)).text, /carries 1 recorded commit/);
 
     // The first commit's window reads its session from the start.
     assert.equal(kept.window.since, undefined);
@@ -175,7 +175,7 @@ test('team mode: every commit gets its link line, a model writes the guide after
     assert.match((await call(daemon.connection, '/ledger', { glance: true, commit: 'HEAD' })).text,
       new RegExp(`^ {4}window: since your previous commit on this branch, ${sha.slice(0, 12)} `, 'm'));
     assert.equal(spawnSync('git', ['push', 'origin', 'main'], { cwd: alice.dir, windowsHide: true }).status, 0);
-    const offCheck = prCheck(alice.dir, `${sha}..${off}`);
+    const offCheck = await prCheck(alice.dir, `${sha}..${off}`);
     assert.equal(offCheck.ok, true, offCheck.text);
     assert.match(offCheck.text, /guide by Wisdom, no model/);
 
@@ -199,7 +199,7 @@ test('team mode: every commit gets its link line, a model writes the guide after
 
     // Retention keeps a session a pushed record still names.
     fs.writeFileSync(policyFile, stringify({ ...parse(fs.readFileSync(policyFile, 'utf8')), retentionDays: 30 }));
-    assert.deepEqual(prune(daemon.captures, undefined, Date.now() + 90 * 86_400_000), []);
+    assert.deepEqual(await prune(daemon.captures, undefined, Date.now() + 90 * 86_400_000), []);
 
     // Issue 49: Bob imports by hand the very file his fetch brought. It is a share of its own, listed,
     // beside the fetched copy, which stays out of the list.
@@ -238,7 +238,7 @@ test('team mode: every commit gets its link line, a model writes the guide after
     assert.match((await call(bobDaemon.connection, '/ledger', { glance: true, commit: base })).text,
       /^worked out now from the recordings here; no record of this commit is here$/m);
     assert.match((await call(bobDaemon.connection, '/ledger', { glance: true, commit: sha })).text, /t1\/c1 \(session not available\) in session alice-se/);
-    assert.match(prCheck(bob.dir, `${base}..${sha}`).text, /session alice-se is not on origin/);
+    assert.match((await prCheck(bob.dir, `${base}..${sha}`)).text, /session alice-se is not on origin/);
 
     assert.deepEqual(removeHooks(alice.dir), ['prepare-commit-msg', 'post-commit', 'post-rewrite', 'pre-push']);
     assert.equal(hooksInstalled(alice.dir, alice.data), false);
@@ -326,11 +326,11 @@ test('local mode: glance --commit shows a plain guide built when read; guide on 
     assert.equal(record(me.dir, sha).guide, undefined);
 
     // wisdom guide <commit> refuses a commit with no record, and one whose session is gone.
-    assert.throws(() => guideCommit(me.data, base), /No record was kept for/);
+    await assert.rejects(guideCommit(me.data, base), /No record was kept for/);
     const other = me.git('commit-tree', '-p', sha, '-m', 'elsewhere', `${sha}^{tree}`);
     const gone = { ...record(me.dir, sha), commit: { ...record(me.dir, sha).commit, sha: other }, sessions: [{ ...record(me.dir, sha).sessions[0], id: 'gone-session' }] };
     setRef(me.dir, recordRef(other), commitFiles(me.dir, { 'record.json': JSON.stringify(gone) }, 'test'));
-    assert.throws(() => guideCommit(me.data, other), /the guide must read session gone-session, which is no longer recorded here .* The record stays as it is\./);
+    await assert.rejects(guideCommit(me.data, other), /the guide must read session gone-session, which is no longer recorded here .* The record stays as it is\./);
 
     // wisdom guide on, in local mode: one post-commit hook, nothing else.
     setModel(me.data, true);
@@ -406,7 +406,7 @@ test('a commit whose job died gets its record and guide from wisdom guide <commi
     // wisdom guide <commit> keeps the missing record of a commit of yours, then writes its guide.
     const second = await edit('e2', 'ONE\nTWO\nthree\n', 'two');
     assert.equal(record(alice.dir, second), undefined);
-    const guided = guideCommit(alice.data, second);
+    const guided = await guideCommit(alice.data, second);
     assert.equal(guided.made, 'commit');
     assert.match(guided.guide!.writer, /^claude-haiku-5-5 via /);
     assert.equal(record(alice.dir, second).steps[0].position, 't1/c2');
@@ -520,7 +520,7 @@ test('only what is in question moves: a push sends what it pushes, a teammate fe
     // 1. CI fetches the records of its range and never a session.
     const carol = person(root, 'carol', origin, true);
     const sessionsHere = (dir: string) => execFileSync('git', ['for-each-ref', 'refs/wisdom/fetched/sessions/'], { cwd: dir, encoding: 'utf8' }).trim();
-    const check = prCheck(carol.dir, `${base}..origin/feat/a`);
+    const check = await prCheck(carol.dir, `${base}..origin/feat/a`);
     assert.equal(check.ok, true, check.text);
     assert.equal(record(carol.dir, made.a.sha)?.recordId, made.a.recordId);
     assert.equal(record(carol.dir, made.b.sha), undefined, 'a record outside the range is not fetched');
@@ -529,7 +529,7 @@ test('only what is in question moves: a push sends what it pushes, a teammate fe
     carol.git('checkout', '-q', '-b', 'squashed', base);
     fs.writeFileSync(path.join(carol.dir, 'b.ts'), 'b\n');
     carol.git('add', '-A'); carol.git('commit', '-q', '-m', `b (#2)\n\nWisdom-Record: ${made.b.recordId}`);
-    assert.match(prCheck(carol.dir, `${base}..HEAD`).text, /carries 1 recorded commit/);
+    assert.match((await prCheck(carol.dir, `${base}..HEAD`)).text, /carries 1 recorded commit/);
     assert.equal(sessionsHere(carol.dir), '');
     // The relink job looks at its range only.
     const dave = person(root, 'dave', origin, true);
@@ -621,7 +621,7 @@ test('a session the project\'s check held back is tried again at each push, with
     // Nothing new to push, but the record on the remote names a session it lacks: tried again.
     const again = spawnSync('git', ['push', 'origin', 'main'], { cwd: alice.dir, encoding: 'utf8', windowsHide: true });
     assert.match(again.stderr, /held back held-ses/);
-    assert.doesNotMatch(prCheck(alice.dir, `${sha}~1..${sha}`).text, /wisdom team push/);
+    assert.doesNotMatch((await prCheck(alice.dir, `${sha}~1..${sha}`)).text, /wisdom team push/);
     // Someone changes the command: it is not trusted until this person looks again.
     setCheck(0);
     const changed = spawnSync('git', ['push', 'origin', 'main'], { cwd: alice.dir, encoding: 'utf8', windowsHide: true });
@@ -839,7 +839,7 @@ test('in team mode guides are written as the team file says, never as one person
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('a repository with only the old wisdom-team.json says it is in local mode now', { skip: !hasGit }, () => {
+test('a repository with only the old wisdom-team.json says it is in local mode now', { skip: !hasGit }, async () => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'wisdom-old-policy-')));
   try {
     const me = person(root, 'me', path.join(root, 'none.git'), false);
@@ -848,7 +848,7 @@ test('a repository with only the old wisdom-team.json says it is in local mode n
     assert.match(oldPolicyNote(me.dir)!, /wisdom-team\.json, which Wisdom no longer reads, so it is in local mode/);
     assert.equal(readPolicy(me.dir), undefined);
     const lines: string[] = [];
-    runGitHook('pre-push', [], me.data, line => lines.push(line));
+    await runGitHook('pre-push', [], me.data, line => lines.push(line));
     assert.match(lines.join('\n'), /^Wisdom: This repository has wisdom-team\.json/);
     writePolicy(me.dir);
     assert.equal(oldPolicyNote(me.dir), undefined, 'once wisdom-team.yaml is there, nothing to say');

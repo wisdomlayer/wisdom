@@ -180,7 +180,7 @@ async function main(): Promise<void> {
     return;
   }
   // Run by Wisdom's own git hooks; never fails, so a hook never fails git.
-  if (command === 'githook') { if (first && values.data) runGitHook(first, positionals.slice(2), path.resolve(values.data)); return; }
+  if (command === 'githook') { if (first && values.data) await runGitHook(first, positionals.slice(2), path.resolve(values.data)); return; }
   // Started by `wisdom ask`, in a process of its own: runs one background harness.
   if (command === 'handoff-run') { if (first) await runBackgroundHarness(first); return; }
   const options: Record<string, string[]> = {
@@ -228,7 +228,7 @@ async function main(): Promise<void> {
   if ((command === 'check' || command === 'team' && first === 'check') && values.range) {
     if (command === 'team' && positionals.length > 2) throw new Error('Use: wisdom team check --range <base>..<head>');
     const cwd = path.resolve(values.cwd ?? process.cwd());
-    const result = prCheck(cwd, values.range, values.remote);
+    const result = await prCheck(cwd, values.range, values.remote);
     console.log(result.text);
     // In GitHub Actions: also as a check run on the pull request. It only reports.
     const { reportCheck } = await import('./team/checkrun.js');
@@ -941,7 +941,7 @@ async function teamCommand(command: string, args: string[], values: { remote?: s
         return 1;
       }
     }
-    const record = guideCommit(dataDir, action, { ...(values.model ? { model: true } : {}), ...(values.ignore ? { ignore: values.ignore } : {}) });
+    const record = await guideCommit(dataDir, action, { ...(values.model ? { model: true } : {}), ...(values.ignore ? { ignore: values.ignore } : {}) });
     const sha = record.commit.sha.slice(0, 12);
     console.log(`Guide written by ${writtenBy(record.guide!)} for ${sha} · ${record.guide!.problems.length ? `did not pass Wisdom's check: ${problemSummary(record.guide!.problems)}` : 'it passed Wisdom\'s check.'}`);
     console.log(`Kept in refs/wisdom/records/${record.commit.sha}${team ? ', and sent with your next push, when it becomes final if it passed. CI does not run for a guide alone: re-run the check after that push.' : ', on this machine only'}. Read it: wisdom glance --commit ${sha}`);

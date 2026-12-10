@@ -10,7 +10,8 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { startDaemon } from '../src/service/daemon.js';
 import { call } from '../src/service/client.js';
 import { explainsAll, readCommit, type CommitRecord, type RecordFile } from '../src/team/commits.js';
-import { commitFiles, FETCHED_LINKS, patchId, readFile, recordRef, recordText, setRef, writePolicy, readPolicy } from '../src/team/gitrefs.js';
+import { commitFiles, FETCHED_LINKS, patchId, readFile, recordRef, setRef, writePolicy, readPolicy } from '../src/team/gitrefs.js';
+import { recordText } from '../src/team/links.js';
 import { carriedRecords, followLinks, linkRef, ownLink, pairCommits, parseCommitMap, parseRewrites, readLink, writeLink, type CommitLink } from '../src/team/links.js';
 import { installHooks, queueLinks, readOutbox, sendQueuedLinks } from '../src/team/githooks.js';
 import { prCheck, pushLinks } from '../src/team/team.js';
@@ -262,7 +263,7 @@ test('links followed past a record that does not explain its commit: empty gives
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('a CI clone downloads the records behind one that does not explain its commit, and no others', { skip: !hasGit }, () => {
+test('a CI clone downloads the records behind one that does not explain its commit, and no others', { skip: !hasGit }, async () => {
   const root = tempRoot('links-download');
   try {
     const origin = bare(root);
@@ -284,15 +285,15 @@ test('a CI clone downloads the records behind one that does not explain its comm
     const held = (who: Person) => [c1, c2, s, d1, d, other].map(sha => !!recordText(who.dir, sha));
 
     const ci = clone('ci');
-    const text = prCheck(ci.dir, `${m}~1..${m}`).text;
+    const text = (await prCheck(ci.dir, `${m}~1..${m}`)).text;
     assert.deepEqual(held(ci), [true, true, true, false, false, false], 'from m: past s, to c1 and c2');
     assert.match(text, /2 recorded commits stand for it/);
     assert.match(text, /agent work without a guide/, 'the hidden work is checked again');
     const ci2 = clone('ci2');
-    prCheck(ci2.dir, `${s}~1..${s}`);
+    await prCheck(ci2.dir, `${s}~1..${s}`);
     assert.deepEqual(held(ci2), [true, true, true, false, false, false], 'from s itself');
     const ci3 = clone('ci3');
-    prCheck(ci3.dir, `${d}~1..${d}`);
+    await prCheck(ci3.dir, `${d}~1..${d}`);
     assert.deepEqual(held(ci3), [false, false, false, false, true, false], 'a record that explains its commit ends the download');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
@@ -343,7 +344,7 @@ test('glance: a commit someone else rewrote shows its own record, then the recor
   } finally { await daemon.close(); fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('check: a commit someone else rewrote is checked with the records it came from; an amend that adds nothing is not failed by its older record', { skip: !hasGit }, () => {
+test('check: a commit someone else rewrote is checked with the records it came from; an amend that adds nothing is not failed by its older record', { skip: !hasGit }, async () => {
   const root = tempRoot('links-check');
   try {
     const me = teamRepo(root, bare(root));
@@ -363,20 +364,20 @@ test('check: a commit someone else rewrote is checked with the records it came f
     const missing = `agent work without a guide, in ${c1.slice(0, 12)}, which it came from`;
 
     keep(false);
-    for (const sha of [s, m]) { assert.equal(check(sha).ok, false); assert.deepEqual(check(sha).commits[0].problems, [missing]); }
-    assert.match(check(s).text, /its own record does not explain all of it; rebased, git reported the rewrite: 2 recorded commits from before checked too/);
-    assert.doesNotMatch(check(s).text, /Wisdom-Record lines/);
-    assert.match(check(s).text, /to fix a guide: /);
+    for (const sha of [s, m]) { assert.equal((await check(sha)).ok, false); assert.deepEqual((await check(sha)).commits[0].problems, [missing]); }
+    assert.match((await check(s)).text, /its own record does not explain all of it; rebased, git reported the rewrite: 2 recorded commits from before checked too/);
+    assert.doesNotMatch((await check(s)).text, /Wisdom-Record lines/);
+    assert.match((await check(s)).text, /to fix a guide: /);
     // A conflict the rewriter's agent resolved, with its guide: the older work is still checked.
     keep(false, work(2, 1));
-    assert.deepEqual(check(s).commits[0].problems, [missing]);
-    for (const own of [work(2, 0), work(2, 1)]) { keep(true, own); for (const sha of [s, m]) assert.equal(check(sha).ok, true, check(sha).text); }
+    assert.deepEqual((await check(s)).commits[0].problems, [missing]);
+    for (const own of [work(2, 0), work(2, 1)]) { keep(true, own); for (const sha of [s, m]) assert.equal((await check(sha)).ok, true, (await check(sha)).text); }
 
     const before = edit(me, 'n.ts', () => 'n\n', 'n'), amended = edit(me, 'n.ts', () => 'n2\n', 'n2');
     writeLink(me.dir, { writer: 'w', commit: amended, from: [before], how: 'amend', basis: 'git' });
     keepRecord(me.dir, before, session('alice-1', work(1, 1)));
     keepRecord(me.dir, amended, { ...session('alice-1', work(2, 1)), guide });
-    assert.equal(check(amended).ok, true, check(amended).text);
+    assert.equal((await check(amended)).ok, true, (await check(amended)).text);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -403,9 +404,9 @@ test('push: a new guide for a commit a teammate rewrote reaches the remote from 
     const guide = { text: 'g', writtenAt: 'x', writer: 'plain', problems: [], derived: true as const };
     const record = { ...JSON.parse(recordText(alice.dir, c1)!), guide };
     setRef(alice.dir, recordRef(c1), commitFiles(alice.dir, { 'record.json': JSON.stringify(record) }, 'guide', old));
-    assert.equal(prCheck(bob.dir, `${s}~1..${s}`).ok, false);
+    assert.equal((await prCheck(bob.dir, `${s}~1..${s}`)).ok, false);
     await call(daemon.connection, '/team', { action: 'push' });
-    assert.equal(prCheck(bob.dir, `${s}~1..${s}`).ok, true, prCheck(bob.dir, `${s}~1..${s}`).text);
+    assert.equal((await prCheck(bob.dir, `${s}~1..${s}`)).ok, true, (await prCheck(bob.dir, `${s}~1..${s}`)).text);
     assert.doesNotMatch(remoteRefs(origin), new RegExp(`records/${other}`), 'no link leads to it: it does not go');
   } finally { await daemon.close(); fs.rmSync(root, { recursive: true, force: true }); }
 });
@@ -449,7 +450,7 @@ test('Wisdom-Record lines, with the hook git itself runs: a rebase keeps its lin
   } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
 });
 
-test('records the message lines name: not those the links already lead to, and of two sharing an ID not the rewritten one, unless the newer does not stand for it', { skip: !hasGit }, () => {
+test('records the message lines name: not those the links already lead to, and of two sharing an ID not the rewritten one, unless the newer does not stand for it', { skip: !hasGit }, async () => {
   const root = tempRoot('links-carried');
   try {
     const me = teamRepo(root, bare(root));
@@ -470,7 +471,7 @@ test('records the message lines name: not those the links already lead to, and o
     assert.deepEqual(found(own), [a, a2].sort(), 'its own ID is not looked up');
     writeLink(me.dir, { writer: 'w', commit: squash, from: [a2, b], how: 'rebase', basis: 'git' });
     assert.deepEqual(found(own), [], 'the link says it came from them: nothing is repeated');
-    assert.equal(prCheck(me.dir, `${squash}~1..${squash}`).text.includes('Wisdom-Record lines'), false);
+    assert.equal((await prCheck(me.dir, `${squash}~1..${squash}`)).text.includes('Wisdom-Record lines'), false);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -531,15 +532,15 @@ test('the outbox: links a push could not send stay here, a retry sends them once
     // The remote refuses Wisdom's link refs (a server-side rule, a token without the right).
     const hook = path.join(origin, 'hooks', 'pre-receive');
     fs.writeFileSync(hook, '#!/bin/sh\nwhile read old new ref; do case "$ref" in refs/wisdom/*/links/*) echo "links refused here" >&2; exit 1;; esac; done\nexit 0\n', { mode: 0o755 });
-    assert.throws(() => pushLinks(me.dir), /^Error: Commit links could not be pushed to origin: failed to push some refs to /);
+    await assert.rejects(pushLinks(me.dir), /^Error: Commit links could not be pushed to origin: failed to push some refs to /);
     fs.mkdirSync(me.data, { recursive: true });
     fs.writeFileSync(path.join(me.data, 'links-outbox.json'), JSON.stringify({ since: '2026-11-24T00:00:00Z', cause: 'x', attempts: 0 }));
-    assert.ok('failed' in sendQueuedLinks(me.data));
+    assert.ok('failed' in await sendQueuedLinks(me.data));
     assert.equal(readOutbox(me.data)!.attempts, 1);
     assert.doesNotMatch(remoteRefs(origin), /links/);
     // The remote takes them again: the next try sends them and clears the outbox.
     fs.rmSync(hook);
-    assert.deepEqual(sendQueuedLinks(me.data), { sent: 1 });
+    assert.deepEqual(await sendQueuedLinks(me.data), { sent: 1 });
     assert.equal(readOutbox(me.data), undefined);
     assert.match(remoteRefs(origin), new RegExp(`refs/wisdom/${me.repoId}/links/${next}`));
     assert.match(fs.readFileSync(path.join(me.data, 'jobs.log'), 'utf8'), /links outbox · 1 link sent/);
@@ -621,7 +622,7 @@ test('end to end: an amend in a recorded session; push sends links first and the
     bob.git('update-ref', 'refs/heads/main', squash); bob.git('push', '-q', 'origin', 'main');
     pullHead(origin, 12, c2);
     // Before relink: no record, no link, no message line. The CI check says so.
-    const before = prCheck(bob.dir, `${squash}~1..${squash}`);
+    const before = await prCheck(bob.dir, `${squash}~1..${squash}`);
     assert.match(before.text, /no record or link: made without Wisdom, or not linked yet \(wisdom team relink\)/);
     // The CI job after the merge (GitHub stub answers which PR made it).
     const stub = await githubStub({
@@ -645,7 +646,7 @@ test('end to end: an amend in a recorded session; push sends links first and the
     assert.match(text, /^ {4}@@ -2,1 \+2,1 @@ {2}t1\/c1 in session alice-li$/m);
     assert.match(text, /^ {4}@@ -7,1 \+7,1 @@ {2}t2\/c1 in session alice-li$/m);
     assert.doesNotMatch(text, /Wisdom-Record lines/);
-    const after = prCheck(bob.dir, `${squash}~1..${squash}`);
+    const after = await prCheck(bob.dir, `${squash}~1..${squash}`);
     assert.match(after.text, /^ {4}no record of its own; squash merge of PR #12, from GitHub's pull request: 2 recorded commits stand for it$/m);
     // Alice's own record of the amended commit says where it came from.
     const own = (await call(daemon.connection, '/ledger', { glance: true, commit: c1b })).text;
@@ -738,7 +739,7 @@ test('repair 2, a fork: the pull request\'s records and sessions are copied from
     assert.match(listed, new RegExp(`refs/wisdom/${owner.repoId}/records/${f1}`));
     assert.match(listed, new RegExp(`refs/wisdom/${owner.repoId}/sessions/priya-rec/priya-s1`));
     assert.match(listed, new RegExp(`refs/wisdom/${owner.repoId}/links/${squash}`));
-    assert.match(prCheck(ci.dir, `${squash}~1..${squash}`).text, /squash merge of PR #5, from GitHub's pull request: 1 recorded commit stands for it/);
+    assert.match((await prCheck(ci.dir, `${squash}~1..${squash}`)).text, /squash merge of PR #5, from GitHub's pull request: 1 recorded commit stands for it/);
   } finally {
     for (const stub of stubs) await stub.close();
     fs.rmSync(root, { recursive: true, force: true });
@@ -780,7 +781,7 @@ test('repair 3, a GitHub rebase merge: two commits pair by patch-id, the one who
     const got = (sha: string) => readLink(ci.dir, sha)!;
     assert.deepEqual([r1, r2, r3].map(sha => [got(sha).from[0], got(sha).basis, got(sha).how, got(sha).pr]),
       [[p1, 'patch-id', 'rebase-merge', 9], [p2, 'order', 'rebase-merge', 9], [p3, 'patch-id', 'rebase-merge', 9]]);
-    assert.match(prCheck(ci.dir, `${r1}~1..${r3}`).text, /rebase merge of PR #9, paired by position only, since its change differs: a weaker link: 1 recorded commit stands for it/);
+    assert.match((await prCheck(ci.dir, `${r1}~1..${r3}`)).text, /rebase merge of PR #9, paired by position only, since its change differs: a weaker link: 1 recorded commit stands for it/);
   } finally {
     for (const stub of stubs) await stub.close();
     fs.rmSync(root, { recursive: true, force: true });
@@ -850,7 +851,7 @@ test('team sync: two lines in the fetch list and nothing else; git pull brings l
     assert.deepEqual(followLinks(bob.dir, a2)!.map(f => [f.commit, !!f.record]), [[a1, true]]);
     assert.ok(recordText(bob.dir, b1), 'a pruning pull left his own unpushed record');
     // Wisdom's own fetch (here through the CI check) never prunes either.
-    prCheck(bob.dir, `${a1}..HEAD`);
+    await prCheck(bob.dir, `${a1}..HEAD`);
     assert.ok(recordText(bob.dir, b1), 'a pruning wisdom fetch left his own unpushed record');
     // Off takes out exactly the two lines.
     assert.deepEqual(setSync(bob.dir, false), { remote: 'origin', changed: true });
@@ -899,7 +900,7 @@ test('the CI examples in docs/team.md install this version of Wisdom', () => {
   assert.deepEqual(installs, [`@wisdomlayer/wisdom@${wisdomVersion()}`, `@wisdomlayer/wisdom@${wisdomVersion()}`]);
 });
 
-test('a link is read before the message line; the line stays the backup when there is no link', { skip: !hasGit }, () => {
+test('a link is read before the message line; the line stays the backup when there is no link', { skip: !hasGit }, async () => {
   const root = tempRoot('links-backup');
   try {
     const me = teamRepo(root, bare(root));
@@ -912,7 +913,7 @@ test('a link is read before the message line; the line stays the backup when the
     const plain = me.git('commit-tree', `${named}^{tree}`, '-p', squash, '-m', 'backup\n\nWisdom-Record: r-bbbbbbbbbbbb');
     me.git('update-ref', 'refs/heads/main', plain);
     writeLink(me.dir, { commit: squash, from: [linked], how: 'squash-merge', basis: 'github', pr: 1, writer: 'ci' });
-    const text = prCheck(me.dir, `${named}..${plain}`).text;
+    const text = (await prCheck(me.dir, `${named}..${plain}`)).text;
     const [forSquash, forPlain] = text.split(/^[0-9a-f]{12} {2}/m).slice(1);
     assert.match(forSquash, /no record of its own; squash merge of PR #1, from GitHub's pull request: 1 recorded commit stands for it/);
     assert.doesNotMatch(forSquash, /Wisdom-Record lines/);
