@@ -7,10 +7,12 @@ import { view } from '../read/views.js';
 import { agentWork, explainsAll, projectOf, type CommitRecord, type RecordGuide } from './commits.js';
 import { plainWritten } from './writer.js';
 import { problemSummary } from './plain.js';
-import { catFiles, commitFiles, deleteRef, FETCHED_LINKS, FETCHED_RECORDS, FINAL_RECORDS, git, gitError, gitIdentity, gitText, isAncestor, listRefs, oldPolicyNote, readFile, readPolicy, recordIds, recordRef, recorderId, recordRefs, recordsWithIds, recordText, teamCommit,
-  refExists, refSafe, remoteRef, resolve, sessionRef, setRef, setRefs, trusted, type Policy } from './gitrefs.js';
-import { addedTo, carriedRecords, followLinks, linkWords, loadLinks, readLink } from './links.js';
+import { FETCHED_LINKS, FETCHED_RECORDS, FINAL_RECORDS, git, gitError, gitIdentity, gitText, isAncestor, listRefs, oldPolicyNote, readPolicy, recordIds, recordRef, recorderId, teamCommit, refExists,
+  refSafe, remoteRef, sessionRef, trusted, type Policy } from './gitrefs.js';
+import { addedTo, carriedRecords, followLinks, linkRef, linkWords, loadLinks, readLink } from './links.js';
 import { writeJson } from '../storage/ledger.js';
+import { commitData } from '../commit-data/index.js';
+import { versionHere } from '../commit-data/git-refs.js';
 import { redactSecrets, scanSecrets } from '../share/secrets.js';
 import type { SessionStore } from '../storage/store.js';
 import { teamImportsFile, type SharedLibrary } from '../share/shared.js';
@@ -43,7 +45,7 @@ export function remoteRefs(project: string, remote: string, policy: Policy): Map
 }
 
 export function readDeleted(project: string): Deleted[] {
-  const bytes = readFile(project, DELETED, 'deleted.json');
+  const bytes = commitData(project).deletions.read();
   try { return bytes ? JSON.parse(bytes.toString('utf8')) : []; } catch { return []; }
 }
 
@@ -53,13 +55,17 @@ export function readDeleted(project: string): Deleted[] {
 export const passed = (guide: RecordGuide | undefined): boolean => !!guide && !guide.problems.length;
 
 function recordAt(project: string, sha: string | undefined): CommitRecord | undefined {
-  const bytes = sha ? readFile(project, sha, 'record.json') : undefined;
+  const bytes = sha ? commitData(project).records.at(sha) : undefined;
   try { return bytes ? JSON.parse(bytes.toString('utf8')) as CommitRecord : undefined; } catch { return undefined; }
 }
 
 /** The final guide of a commit, as this clone last saw the remote. */
 export function finalGuide(project: string, commit: string): RecordGuide | undefined {
-  return [FINAL_RECORDS, FETCHED_RECORDS].map(prefix => recordAt(project, resolve(project, `${prefix}${commit}`))?.guide).find(passed);
+  const records = commitData(project).records;
+  return (['final', 'team'] as const).map(scope => {
+    const bytes = records.read(scope, commit);
+    try { return bytes ? (JSON.parse(bytes.toString('utf8')) as CommitRecord).guide : undefined; } catch { return undefined; }
+  }).find(passed);
 }
 
 /** Run a fetch that brings the remote's records beside this clone's own (FETCHED_RECORDS), then
@@ -75,45 +81,45 @@ export function finalGuide(project: string, commit: string): RecordGuide | undef
  * by something other than Wisdom: the copy seen first (FINAL_RECORDS) stays, here and beside
  * (changedOnRemote). */
 function bringRecords(project: string, fetch: () => void, commits?: Iterable<string>, lost: string[] = []): void {
-  const before = listRefs(project, FETCHED_RECORDS), finals = listRefs(project, FINAL_RECORDS);
+  const records = commitData(project).records;
+  const before = records.list('team'), finals = records.list('final');
   fetch();
-  const theirs = listRefs(project, FETCHED_RECORDS);
-  const ours = listRefs(project, 'refs/wisdom/records/');
-  const changes: Parameters<typeof setRefs>[1] = [];
-  for (const commit of commits ?? [...theirs.keys()].map(ref => ref.slice(FETCHED_RECORDS.length))) {
-    const beside = `${FETCHED_RECORDS}${commit}`, ref = recordRef(commit);
-    let their = theirs.get(beside);
+  const theirs = records.list('team');
+  const ours = records.list('own');
+  const changes: Parameters<typeof records.apply>[0] = [];
+  for (const commit of commits ?? [...theirs.keys()]) {
+    let their = theirs.get(commit);
     if (!their) continue;
-    const final = finals.get(`${FINAL_RECORDS}${commit}`), seen = final ?? before.get(beside);
-    if (seen && seen !== their && passed(recordAt(project, seen)?.guide) && readFile(project, seen, 'record.json')?.equals(readFile(project, their, 'record.json') ?? Buffer.alloc(0)) === false) {
-      changes.push({ ref: beside, sha: seen, old: their });
+    const final = finals.get(commit), seen = final ?? before.get(commit);
+    if (seen && seen !== their && passed(recordAt(project, seen)?.guide) && records.at(seen)?.equals(records.at(their) ?? Buffer.alloc(0)) === false) {
+      changes.push({ scope: 'team', commit, version: seen, old: their });
       their = seen;
     }
-    if (their !== final && passed(recordAt(project, their)?.guide)) changes.push({ ref: `${FINAL_RECORDS}${commit}`, sha: their, old: final });
-    const our = ours.get(ref);
+    if (their !== final && passed(recordAt(project, their)?.guide)) changes.push({ scope: 'final', commit, version: their, old: final });
+    const our = ours.get(commit);
     if (our === their) continue;
-    if (!our) { changes.push({ ref, sha: their }); continue; }
+    if (!our) { changes.push({ scope: 'own', commit, version: their }); continue; }
     const their_ = recordAt(project, their), our_ = recordAt(project, our);
     const take = () => {
-      changes.push({ ref, sha: their, old: our });
+      changes.push({ scope: 'own', commit, version: their, old: our });
       if (our_?.guide && our_.guide.text !== their_?.guide?.text && !isAncestor(project, our, their!)) lost.push(commit);
     };
     if (passed(their_?.guide) || isAncestor(project, our, their)) take();
     else if (isAncestor(project, their, our)) continue;
     else if (their_ && passed(our_?.guide)) {
       const { guideMissing: _, ...rest } = their_;
-      changes.push({ ref, old: our, sha: commitFiles(project, { 'record.json': JSON.stringify({ ...rest, guide: our_!.guide }, null, 2) + '\n' }, `wisdom record for ${commit}`, their) });
+      changes.push({ scope: 'own', commit, old: our, version: records.write(JSON.stringify({ ...rest, guide: our_!.guide }, null, 2) + '\n', `wisdom record for ${commit}`, their) });
     } else take();
   }
-  setRefs(project, changes);
+  records.apply(changes);
 }
 
 /** Commits whose record on the remote no longer reads as this clone first saw its final guide
  * (see bringRecords), after a fetch of them. */
 function changedOnRemote(project: string, policy: Policy, refs: Map<string, string>, commits: Iterable<string>): string[] {
-  const finals = listRefs(project, FINAL_RECORDS);
+  const finals = commitData(project).records.list('final');
   return [...commits].filter(commit => {
-    const seen = finals.get(`${FINAL_RECORDS}${commit}`), now = refs.get(remoteRef(policy.repoId, recordRef(commit)));
+    const seen = finals.get(commit), now = refs.get(remoteRef(policy.repoId, recordRef(commit)));
     return !!seen && !!now && seen !== now;
   });
 }
@@ -160,10 +166,11 @@ export function fetchRecordsOf(project: string, remote: string, policy: Policy, 
     fetchOnly(project, remote, refs, todo.flatMap((commit): Spec[] => [[`${base}records/${commit}`, `${FETCHED_RECORDS}${commit}`], [`${base}links/${commit}`, `${FETCHED_LINKS}${commit}`]]));
     if (step >= depth) break;
     // Read a link only where there is one: a branch can reach many thousands of commits.
-    const records = recordRefs(project);
-    const linked = new Set([...listRefs(project, 'refs/wisdom/links/').keys(), ...listRefs(project, FETCHED_LINKS).keys()].map(ref => ref.slice(ref.lastIndexOf('/') + 1)));
+    const data = commitData(project);
+    const records = data.records.known();
+    const linked = new Set([...data.links.list('own').keys(), ...data.links.list('team').keys()]);
     const both = todo.filter(commit => records.has(commit) && linked.has(commit));
-    const bytes = catFiles(project, both.map(commit => `${records.get(commit)}:record.json`));
+    const bytes = data.records.atMany(both.map(commit => records.get(commit)!));
     const explained = new Set(both.filter((_, k) => { try { return explainsAll(JSON.parse(bytes[k]!.toString('utf8')) as CommitRecord); } catch { return false; } }));
     todo = [...new Set(todo.filter(commit => linked.has(commit) && !explained.has(commit)).flatMap(commit => readLink(project, commit)?.from ?? []))].filter(commit => !seen.has(commit));
   }
@@ -182,8 +189,8 @@ export function fetchAllRecords(project: string, remote: string, policy: Policy,
  * link the remote has in another version (CI wrote its own for the same commit) stays here:
  * readers take the stronger of the two. */
 function unpushedLinks(project: string, policy: Policy, refs: Map<string, string>, history: Set<string>): string[] {
-  return [...listRefs(project, 'refs/wisdom/links/')].flatMap(([ref]) => {
-    const commit = ref.slice('refs/wisdom/links/'.length);
+  return [...commitData(project).links.list('own').keys()].flatMap(commit => {
+    const ref = linkRef(commit);
     return history.has(commit) && !refs.has(remoteRef(policy.repoId, ref)) && teamCommit(project, commit) ? [ref] : [];
   });
 }
@@ -236,10 +243,11 @@ export const sessionKey = (recorder: string, id: string) => `${recorder}/${refSa
  * (`linked`), that the remote does not have in this version, of commits made in team mode
  * (teamCommit): work recorded before the policy file was committed is not sent. */
 function unpushedRecords(project: string, policy: Policy, refs: Map<string, string>, history: Set<string>, linked: Set<string>): { ref: string; sha: string; record: CommitRecord }[] {
-  return [...listRefs(project, 'refs/wisdom/records/')].flatMap(([ref, sha]) => {
-    const commit = ref.slice('refs/wisdom/records/'.length);
+  const records = commitData(project).records;
+  return [...records.list('own')].flatMap(([commit, sha]) => {
+    const ref = recordRef(commit);
     if (!(history.has(commit) || linked.has(commit)) || refs.get(remoteRef(policy.repoId, ref)) === sha || !teamCommit(project, commit)) return [];
-    const bytes = readFile(project, ref, 'record.json');
+    const bytes = records.at(sha);
     return bytes ? [{ ref, sha, record: JSON.parse(bytes.toString('utf8')) as CommitRecord }] : [];
   });
 }
@@ -256,10 +264,10 @@ function checkFailure(error: unknown): string {
 
 /** Records of the commits in `history` (or through their links) that are on the remote already, as this clone has them. */
 function pushedRecords(project: string, policy: Policy, refs: Map<string, string>, history: Set<string>, linked: Set<string>): CommitRecord[] {
-  return [...listRefs(project, 'refs/wisdom/records/')].flatMap(([ref]) => {
-    const commit = ref.slice('refs/wisdom/records/'.length);
-    if (!(history.has(commit) || linked.has(commit)) || !refs.has(remoteRef(policy.repoId, ref))) return [];
-    const bytes = readFile(project, ref, 'record.json');
+  const records = commitData(project).records;
+  return [...records.list('own')].flatMap(([commit, sha]) => {
+    if (!(history.has(commit) || linked.has(commit)) || !refs.has(remoteRef(policy.repoId, recordRef(commit)))) return [];
+    const bytes = records.at(sha);
     try { return bytes ? [JSON.parse(bytes.toString('utf8')) as CommitRecord] : []; } catch { return []; }
   });
 }
@@ -267,10 +275,12 @@ function pushedRecords(project: string, policy: Policy, refs: Map<string, string
 /** A new version of one session on its ref: the redacted share file, and who recorded it. */
 function sessionVersion(captures: SessionStore, project: string, dataDir: string, policy: Policy, id: string): { ref: string; sha: string; changed: boolean; note?: string } {
   const me = recorderId(dataDir);
-  const ref = sessionRef(sessionKey(me, id));
-  const parent = resolve(project, ref);
+  const key = sessionKey(me, id);
+  const ref = sessionRef(key);
+  const sessions = commitData(project).sessions;
+  const parent = sessions.version('own', key);
   const lastSeq = captures.database.lastSeq(id);
-  const previous = parent ? readFile(project, parent, 'meta.json') : undefined;
+  const previous = parent ? sessions.file(parent, 'meta.json') : undefined;
   if (previous && JSON.parse(previous.toString('utf8')).lastSeq === lastSeq) return { ref, sha: parent!, changed: false };
   const exported = view(captures, { view: 'export', capture: id }) as Exported;
   const draft = draftFrom([exported]);
@@ -290,9 +300,9 @@ function sessionVersion(captures: SessionStore, project: string, dataDir: string
     const meta = { sessionId: id, harness: manifest.harness, recorder: me, startedAt: manifest.startedAt, lastSeq,
       pushedAt: new Date().toISOString(), redactions: draft.findings.length,
       ...(policy.identity !== false ? { identity: gitIdentity(project) } : {}) };
-    const sha = commitFiles(project, { 'session.wisdom-share': fs.readFileSync(file), 'meta.json': JSON.stringify(meta, null, 2) + '\n' },
+    const sha = sessions.write({ 'session.wisdom-share': fs.readFileSync(file), 'meta.json': JSON.stringify(meta, null, 2) + '\n' },
       `wisdom session ${id}`, parent);
-    setRef(project, ref, sha);
+    sessions.set('own', key, sha);
     return { ref, sha, changed: true, note: draft.findings.length ? `${draft.findings.length} possible secrets redacted` : undefined };
   } finally { fs.rmSync(temp, { recursive: true, force: true }); }
 }
@@ -317,15 +327,18 @@ function redactStrings(value: unknown, found: Map<string, string>): unknown {
  * alone), so no unredacted version leaves. The record is derived, not evidence: the sessions it
  * cites keep their originals. Returns how many values were redacted. */
 function redactRecord(project: string, ref: string, remoteSha: string | undefined): number {
-  const onRemote = remoteSha && (() => { try { git(project, ['cat-file', '-e', `${remoteSha}^{commit}`]); return true; } catch { return false; } })();
+  const commit = ref.slice('refs/wisdom/records/'.length);
+  const records = commitData(project).records;
+  const onRemote = remoteSha && versionHere(project, remoteSha);
   let versions: string[];
-  try { versions = gitText(project, ['rev-list', ref, ...(onRemote ? [`^${remoteSha}`] : [])]).split('\n').filter(Boolean); }
+  const current = records.version('own', commit);
+  try { versions = current ? records.history(current, onRemote ? remoteSha : undefined) : []; }
   catch { return 0; }
-  if (!versions.some(version => scanSecrets(readFile(project, version, 'record.json')?.toString('utf8') ?? '').length)) return 0;
+  if (!versions.some(version => scanSecrets(records.at(version)?.toString('utf8') ?? '').length)) return 0;
   const found = new Map<string, string>();
-  const latest = JSON.parse(readFile(project, ref, 'record.json')!.toString('utf8'));
+  const latest = JSON.parse(records.read('own', commit)!.toString('utf8'));
   const clean = redactStrings(latest, found);
-  setRef(project, ref, commitFiles(project, { 'record.json': JSON.stringify(clean, null, 2) + '\n' },
+  records.set('own', commit, records.write(JSON.stringify(clean, null, 2) + '\n',
     `wisdom record, ${found.size} possible secret(s) redacted before push`, onRemote ? remoteSha : undefined));
   return found.size;
 }
@@ -402,11 +415,12 @@ export function push(captures: SessionStore, dataDir: string, remoteName?: strin
     try {
       git(project, ['push', '--quiet', '--no-verify', remote, ...records.map(({ ref }) => `${ref}:${remoteRef(policy.repoId, ref)}`)]);
       // What the remote holds now: from here on, a passing guide in it is final.
-      const here = listRefs(project, 'refs/wisdom/records/'), beside = listRefs(project, FETCHED_RECORDS), finals = listRefs(project, FINAL_RECORDS);
-      setRefs(project, records.flatMap(({ ref }) => {
-        const commit = ref.slice('refs/wisdom/records/'.length), sha = here.get(ref)!;
-        const to = `${FETCHED_RECORDS}${commit}`, final = `${FINAL_RECORDS}${commit}`;
-        return [{ ref: to, sha, old: beside.get(to) }, ...(passed(recordAt(project, sha)?.guide) ? [{ ref: final, sha, old: finals.get(final) }] : [])];
+      const kept = commitData(project).records;
+      const here = kept.list('own'), beside = kept.list('team'), finals = kept.list('final');
+      kept.apply(records.flatMap(({ ref }) => {
+        const commit = ref.slice('refs/wisdom/records/'.length), sha = here.get(commit)!;
+        return [{ scope: 'team' as const, commit, version: sha, old: beside.get(commit) },
+          ...(passed(recordAt(project, sha)?.guide) ? [{ scope: 'final' as const, commit, version: sha, old: finals.get(commit) }] : [])];
       }));
       sent += records.length;
       break;
@@ -417,7 +431,7 @@ export function push(captures: SessionStore, dataDir: string, remoteName?: strin
       listed = remoteRefs(project, remote, policy);
       fetchOnly(project, remote, listed, recordRefsOf, lost);
       changed = new Set(changedOnRemote(project, policy, listed, [...history, ...linked]));
-      sent += [...asked].filter(([ref, to]) => listed.get(to) === resolve(project, ref)).length;
+      sent += [...asked].filter(([ref, to]) => listed.get(to) === commitData(project).records.version('own', ref.slice('refs/wisdom/records/'.length))).length;
       records = toSend(listed);
     }
   }
@@ -451,11 +465,12 @@ export function fetchTeam(captures: SessionStore, library: SharedLibrary, dataDi
   let branches: string[] = [];
   try { branches = gitText(project, ['rev-list', '--branches']).split('\n').filter(Boolean); } catch { /* no commit yet */ }
   const reached = fetchRecordsOf(project, remote, policy, refs, branches);
-  const kept = recordRefs(project);
+  const data = commitData(project);
+  const kept = data.records.known();
   const keys = new Set<string>();
   for (const commit of reached) {
-    const ref = kept.get(commit);
-    const bytes = ref ? readFile(project, ref, 'record.json') : undefined;
+    const version = kept.get(commit);
+    const bytes = version ? data.records.at(version) : undefined;
     let record: CommitRecord | undefined;
     try { record = bytes ? JSON.parse(bytes.toString('utf8')) as CommitRecord : undefined; } catch { record = undefined; }
     for (const s of record?.sessions ?? []) if (s.recorder && s.recorder !== me) keys.add(sessionKey(s.recorder, s.id));
@@ -464,10 +479,9 @@ export function fetchTeam(captures: SessionStore, library: SharedLibrary, dataDi
   const imports: Imports = fs.existsSync(importsFile(dataDir)) ? JSON.parse(fs.readFileSync(importsFile(dataDir), 'utf8')) : {};
   const imported: string[] = [], removed: string[] = [];
   const sharesKept: { session: string; share: string }[] = [];
-  for (const [ref, sha] of listRefs(project, FETCHED)) {
-    const key = ref.slice(FETCHED.length);
+  for (const [key, sha] of data.sessions.list('team')) {
     if (key.startsWith(`${me}/`) || deleted.has(key) || imports[key]?.commit === sha) continue;
-    const bytes = readFile(project, sha, 'session.wisdom-share');
+    const bytes = data.sessions.file(sha, 'session.wisdom-share');
     if (!bytes) continue;
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'wisdom-fetch-'));
     try {
@@ -489,11 +503,11 @@ export function fetchTeam(captures: SessionStore, library: SharedLibrary, dataDi
       if (library.remove(imports[key].shareId)) removed.push(key);
       delete imports[key];
     }
-    deleteRef(project, `${FETCHED}${key}`);
-    if (key.startsWith(`${me}/`)) deleteRef(project, sessionRef(key));
+    data.sessions.drop('team', key);
+    if (key.startsWith(`${me}/`)) data.sessions.drop('own', key);
   }
   writeJson(importsFile(dataDir), imports);
-  return { imported, removed, notRemoved: library.pending.length, records: listRefs(project, 'refs/wisdom/records/').size, sharesKept };
+  return { imported, removed, notRemoved: library.pending.length, records: data.records.list('own').size, sharesKept };
 }
 
 /** Add keys to the team's deletion list and remove their refs from the remote. The list is
@@ -506,14 +520,15 @@ function deleteKeys(project: string, remote: string, policy: Policy, keys: strin
     const known = new Set(list.map(d => d.key));
     const now = new Date().toISOString();
     for (const key of keys) if (!known.has(key)) list.push({ key, deletedAt: now, reason });
-    const parent = resolve(project, DELETED);
-    const sha = commitFiles(project, { 'deleted.json': JSON.stringify(list, null, 2) + '\n' }, `wisdom: ${reason} ${keys.length} session(s)`, parent);
+    const deletions = commitData(project).deletions;
+    const sha = deletions.write(JSON.stringify(list, null, 2) + '\n', `wisdom: ${reason} ${keys.length} session(s)`, deletions.version());
     const specs = [`${sha}:refs/wisdom/${policy.repoId}/deleted`,
       ...keys.map(key => remoteRef(policy.repoId, sessionRef(key))).filter(ref => refs.has(ref)).map(ref => `:${ref}`)];
     try { git(project, ['push', '--quiet', '--no-verify', remote, ...specs]); }
     catch (error) { if (attempt) throw new Error(`The deletion could not be pushed: ${gitError(error)}`); continue; }
-    setRef(project, DELETED, sha);
-    for (const key of keys) { deleteRef(project, `${FETCHED}${key}`); deleteRef(project, sessionRef(key)); }
+    deletions.set(sha);
+    const sessions = commitData(project).sessions;
+    for (const key of keys) { sessions.drop('team', key); sessions.drop('own', key); }
     return;
   }
 }
@@ -542,16 +557,17 @@ export function prune(captures: SessionStore, remoteName?: string, now = Date.no
   fetchRefs(project, remote, policy);
   const referenced = new Set<string>();
   if (policy.keepReferenced !== false) {
-    for (const [ref] of listRefs(project, 'refs/wisdom/records/')) {
-      const bytes = readFile(project, ref, 'record.json');
+    const records = commitData(project).records;
+    for (const [, version] of records.list('own')) {
+      const bytes = records.at(version);
       const record = bytes ? JSON.parse(bytes.toString('utf8')) as CommitRecord : undefined;
       for (const s of record?.sessions ?? []) if (s.recorder) referenced.add(sessionKey(s.recorder, s.id));
     }
   }
   const cutoff = now - policy.retentionDays * 86_400_000;
-  const old = [...listRefs(project, FETCHED)].flatMap(([ref, sha]) => {
-    const key = ref.slice(FETCHED.length);
-    const meta = readFile(project, sha, 'meta.json');
+  const sessions = commitData(project).sessions;
+  const old = [...sessions.list('team')].flatMap(([key, sha]) => {
+    const meta = sessions.file(sha, 'meta.json');
     const startedAt = meta ? Date.parse(JSON.parse(meta.toString('utf8')).startedAt) : NaN;
     return Number.isFinite(startedAt) && startedAt < cutoff && !referenced.has(key) ? [key] : [];
   });
@@ -599,14 +615,14 @@ export function prCheck(cwd: string, range: string, remoteName?: string): { ok: 
   // Wisdom-Record lines, the backup), can find them only by reading every record: then every
   // record comes, no session.
   const carried = [...new Set(commits.flatMap(sha => {
-    const text = recordText(cwd, sha);
+    const text = commitData(cwd).records.text(sha);
     let own: CommitRecord | undefined;
     try { own = text ? JSON.parse(text) as CommitRecord : undefined; } catch { own = undefined; }
     if (readLink(cwd, sha) && ((own && explainsAll(own)) || followLinks(cwd, sha)?.some(found => found.record))) return [];
     const ownId = own?.recordId;
     return recordIds(cwd, sha).filter(id => id !== ownId);
   }))];
-  const namedHere = new Set(recordsWithIds(cwd, carried).map(found => (JSON.parse(found.text) as CommitRecord).recordId));
+  const namedHere = new Set(commitData(cwd).records.withIds(carried).map(found => (JSON.parse(found.text) as CommitRecord).recordId));
   if (carried.some(id => !namedHere.has(id))) fetchAllRecords(cwd, remote, policy, refs);
   const lines: string[] = [];
   const checked: CheckedCommit[] = [];
@@ -621,7 +637,7 @@ export function prCheck(cwd: string, range: string, remoteName?: string): { ok: 
     // link, the records its message names through their Wisdom-Record lines (the backup). A
     // record of its own that does not explain the whole commit (a teammate's rewrite) is checked
     // together with those its links add.
-    const own = recordText(cwd, sha);
+    const own = commitData(cwd).records.text(sha);
     const ownRecord = own ? JSON.parse(own) as CommitRecord : undefined;
     const linked = ownRecord && explainsAll(ownRecord) ? undefined : followLinks(cwd, sha);
     let texts: string[] = own ? [own] : [];

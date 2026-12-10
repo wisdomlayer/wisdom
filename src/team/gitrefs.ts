@@ -3,6 +3,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { yaml } from '../core/settings.js';
+import { commitData } from '../commit-data/index.js';
 
 // Hooks import this module (through the commit gate), so it stays free of the database.
 function writeJson(file: string, value: unknown): void {
@@ -181,18 +182,10 @@ export const FETCHED_RECORDS = 'refs/wisdom/fetched/records/';
 export const FINAL_RECORDS = 'refs/wisdom/final/';
 export const FETCHED_LINKS = 'refs/wisdom/fetched/links/';
 
-/** A commit's record as text: this clone's own, else a copy `git pull` brought. */
+/** A commit's record as text: this clone's own, else a copy `git pull` brought. Reads through
+ * commit-data, as all code does. */
 export function recordText(cwd: string, commit: string): string | undefined {
-  return (readFile(cwd, recordRef(commit), 'record.json') ?? readFile(cwd, `${FETCHED_RECORDS}${commit}`, 'record.json'))?.toString('utf8');
-}
-
-/** Every commit with a record here, own or fetched, and the ref that holds it (own first). */
-export function recordRefs(cwd: string): Map<string, string> {
-  const found = new Map<string, string>();
-  for (const prefix of ['refs/wisdom/records/', FETCHED_RECORDS]) {
-    for (const [ref] of listRefs(cwd, prefix)) { const commit = ref.slice(prefix.length); if (!found.has(commit)) found.set(commit, ref); }
-  }
-  return found;
+  return commitData(cwd).records.text(commit);
 }
 
 /** `git patch-id --stable` of a commit against its first parent: a hash of the change itself,
@@ -244,20 +237,6 @@ export function recordIds(cwd: string, commit: string): string[] {
     const message = gitText(cwd, ['log', '-1', '--format=%B', commit]);
     return [...message.matchAll(/^Wisdom-Record:\s*(r-[a-f0-9]{8,})\s*$/gm)].map(match => match[1]).reverse();
   } catch { return []; }
-}
-
-/** Records here (own or fetched) whose `Wisdom-Record:` line is one of these, found by reading each record. */
-export function recordsWithIds(cwd: string, ids: string[]): { commit: string; text: string }[] {
-  if (!ids.length) return [];
-  const found: { commit: string; text: string }[] = [];
-  for (const [commit, ref] of recordRefs(cwd)) {
-    const bytes = readFile(cwd, ref, 'record.json');
-    if (!bytes) continue;
-    const text = bytes.toString('utf8');
-    const id = /"recordId":\s*"([^"]+)"/.exec(text)?.[1];
-    if (id && ids.includes(id)) found.push({ commit, text });
-  }
-  return found.sort((a, b) => ids.indexOf(/"recordId":\s*"([^"]+)"/.exec(a.text)![1]) - ids.indexOf(/"recordId":\s*"([^"]+)"/.exec(b.text)![1]));
 }
 
 export const POLICY_FILE = 'wisdom-team.yaml';

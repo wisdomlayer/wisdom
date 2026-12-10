@@ -4,7 +4,8 @@ import { hash } from '../storage/ledger.js';
 import { EvidenceReader } from '../storage/evidence.js';
 import { scope } from '../record/workspace.js';
 import { adapter } from '../harnesses/index.js';
-import { git, gitText, listRefs, readFile, recordRef } from './gitrefs.js';
+import { git, gitText } from './gitrefs.js';
+import { commitData } from '../commit-data/index.js';
 import type { LedgerRecord } from '../core/schema.js';
 import type { SessionStore } from '../storage/store.js';
 
@@ -453,12 +454,13 @@ export interface CommitRecord {
  * record here, so the window never reaches back into a teammate's work. */
 export function windowStart(project: string, recorder: string, parent: string | undefined): RecordWindow['since'] {
   if (!parent) return undefined;
-  const kept = new Set([...listRefs(project, 'refs/wisdom/records/')].map(([ref]) => ref.slice('refs/wisdom/records/'.length)));
+  const records = commitData(project).records;
+  const kept = new Set(records.list('own').keys());
   if (!kept.size) return undefined;
   for (const sha of gitText(project, ['rev-list', '--first-parent', '--max-count=1000', parent]).split('\n')) {
     if (!kept.has(sha)) continue;
     let found: CommitRecord | undefined;
-    try { found = JSON.parse(readFile(project, recordRef(sha), 'record.json')?.toString('utf8') ?? 'null') ?? undefined; } catch { found = undefined; }
+    try { found = JSON.parse(records.read('own', sha)?.toString('utf8') ?? 'null') ?? undefined; } catch { found = undefined; }
     if (found?.recorder === recorder) return { commit: sha, at: found.commit.committedAt };
   }
   return undefined;

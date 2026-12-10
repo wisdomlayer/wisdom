@@ -1,4 +1,5 @@
-import { catFiles, commitFiles, FETCHED_LINKS, listRefs, readFile, recordIds, recordsWithIds, recordText, resolve, setRef } from './gitrefs.js';
+import { recordIds } from './gitrefs.js';
+import { commitData } from '../commit-data/index.js';
 import { explainsAll, type CommitRecord } from './commits.js';
 
 /** Commit links: how a commit that git or GitHub rewrote finds the records of the commits it
@@ -50,14 +51,14 @@ function parse(bytes: Buffer | undefined): CommitLink | undefined {
 
 /** This clone's own link for a commit. */
 export function ownLink(cwd: string, commit: string): CommitLink | undefined {
-  return parse(readFile(cwd, linkRef(commit), 'link.json'));
+  return parse(commitData(cwd).links.read('own', commit));
 }
 
 /** The link for a commit: this clone's own, or a copy a pull or fetch brought, the stronger
  * of the two (this clone's own when they are as strong). */
 export function readLink(cwd: string, commit: string): CommitLink | undefined {
   const own = ownLink(cwd, commit);
-  const fetched = parse(readFile(cwd, `${FETCHED_LINKS}${commit}`, 'link.json'));
+  const fetched = parse(commitData(cwd).links.read('team', commit));
   if (!own || !fetched) return own ?? fetched;
   return STRENGTH[fetched.basis] > STRENGTH[own.basis] ? fetched : own;
 }
@@ -65,13 +66,12 @@ export function readLink(cwd: string, commit: string): CommitLink | undefined {
 /** Every link here, by commit, read in one git process: the same choice as `readLink` makes
  * for each (the stronger of this clone's own and a fetched copy, its own when as strong). */
 export function loadLinks(cwd: string): Map<string, CommitLink> {
-  const read = (prefix: string) => {
-    const refs = [...listRefs(cwd, prefix).keys()];
-    const bytes = catFiles(cwd, refs.map(ref => `${ref}:link.json`));
-    return new Map(refs.flatMap((ref, k) => { const link = parse(bytes[k]); return link ? [[ref.slice(prefix.length), link] as const] : []; }));
-  };
-  const links = read('refs/wisdom/links/');
-  for (const [commit, fetched] of read(FETCHED_LINKS)) {
+  const data = commitData(cwd);
+  const read = (scope: 'own' | 'team') => new Map([...data.links.readAll(scope)].flatMap(([commit, bytes]) => {
+    const link = parse(bytes); return link ? [[commit, link] as const] : [];
+  }));
+  const links = read('own');
+  for (const [commit, fetched] of read('team')) {
     const own = links.get(commit);
     if (!own || STRENGTH[fetched.basis] > STRENGTH[own.basis]) links.set(commit, fetched);
   }
@@ -98,8 +98,7 @@ export function writeLink(cwd: string, given: Omit<CommitLink, 'kind' | 'version
     } else if (STRENGTH[link.basis] > STRENGTH[before.basis]) outcome = 'replaced';
     else return 'kept';
   }
-  const ref = linkRef(given.commit);
-  setRef(cwd, ref, commitFiles(cwd, { 'link.json': JSON.stringify(link, null, 2) + '\n' }, `wisdom link for ${given.commit}`, resolve(cwd, ref)));
+  commitData(cwd).links.put(given.commit, JSON.stringify(link, null, 2) + '\n', `wisdom link for ${given.commit}`);
   return outcome;
 }
 
@@ -120,8 +119,9 @@ export interface Linked {
  * its link leads to, and stands when there are none. Each commit is visited once, so a loop of
  * links ends. */
 export function followLinks(cwd: string, commit: string, depth = 20): Linked[] | undefined {
+  const records = commitData(cwd).records;
   return followWith(commit, sha => {
-    const text = recordText(cwd, sha);
+    const text = records.text(sha);
     try { return text ? JSON.parse(text) as CommitRecord : undefined; } catch { return undefined; }
   }, sha => readLink(cwd, sha), depth);
 }
@@ -192,7 +192,7 @@ export function carriedRecords(cwd: string, commit: string, own: CommitRecord | 
   if (!ids.length) return [];
   const linkOf = (sha: string) => readLink(cwd, sha);
   const origins = cameFrom(commit, linkOf);
-  const records = recordsWithIds(cwd, ids).filter(found => found.commit !== commit && !origins.has(found.commit))
+  const records = commitData(cwd).records.withIds(ids).filter(found => found.commit !== commit && !origins.has(found.commit))
     .map(found => JSON.parse(found.text) as CommitRecord);
   return withoutRewritten(records, linkOf);
 }

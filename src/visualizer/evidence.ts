@@ -12,8 +12,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { listRefs, readFile, refSafe } from '../team/gitrefs.js';
-import { FETCHED, readDeleted } from '../team/team.js';
+import { refSafe } from '../team/gitrefs.js';
+import { readDeleted } from '../team/team.js';
+import { commitData } from '../commit-data/index.js';
 import { checkGuide } from '../team/guides.js';
 import { checkStep } from '../read/discovery.js';
 import { forRecord, type Lookup } from '../storage/store.js';
@@ -87,10 +88,10 @@ export function remoteSessions(project: string, dir: string): RemoteSessions {
   // Keyed by recorder and session ID: two recorders' sessions under one ID stay apart (policy 5.41).
   const held: { recorder: string; id: string; store: SessionStore; version: string }[] = [];
   const used = new Set<string>();
-  for (const [ref, sha] of listRefs(project, FETCHED)) {
-    const key = ref.slice(FETCHED.length);
+  const sessions = commitData(project).sessions;
+  for (const [key, sha] of sessions.list('team')) {
     if (deleted.has(key)) continue;
-    const bytes = readFile(project, sha, 'session.wisdom-share');
+    const bytes = sessions.file(sha, 'session.wisdom-share');
     if (!bytes) continue;
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'wisdom-commits-'));
     try {

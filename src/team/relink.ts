@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { FETCHED_RECORDS, git, gitError, gitText, patchId, readFile, recordRefs, recordText, remoteRef, topLevel, type Policy } from './gitrefs.js';
+import { FETCHED_RECORDS, git, gitError, gitText, patchId, remoteRef, topLevel, type Policy } from './gitrefs.js';
+import { commitData } from '../commit-data/index.js';
 import { linkRef, pairCommits, parseCommitMap, readLink, writeLink, type CommitLink } from './links.js';
 import { githubApi, type GitHubApi, type PullRequest } from './github.js';
 import { FETCHED, fetchAllRecords, fetchRecordsOf, policyOrThrow, remoteRefs, sessionKey } from './team.js';
@@ -54,9 +55,10 @@ function parseRecord(text: string | undefined): CommitRecord | undefined {
  * commit when this clone has it. Commits in `skip` (on the branch itself) are left out. */
 function recordsByPatchId(project: string, skip: Set<string>): Map<string, string[]> {
   const index = new Map<string, string[]>();
-  for (const [commit] of recordRefs(project)) {
+  const records = commitData(project).records;
+  for (const [commit] of records.known()) {
     if (skip.has(commit)) continue;
-    const id = parseRecord(recordText(project, commit))?.patchId ?? patchId(project, commit);
+    const id = parseRecord(records.text(commit))?.patchId ?? patchId(project, commit);
     if (id) (index.get(id) ?? index.set(id, []).get(id)!).push(commit);
   }
   return index;
@@ -75,10 +77,10 @@ function copyFromFork(project: string, remote: string, policy: Policy, refs: Map
   } catch (error) { lines.push(`PR #${pull.number} came from the fork ${fork.fullName}, which could not be read: ${gitError(error)}`); return 0; }
   // Not those this repository's remote has already: only what is in question is fetched, so
   // its records of them may not be here.
-  const wanted = commits.filter(commit => listed.has(`${base}records/${commit}`) && !refs.has(`${base}records/${commit}`) && !readFile(project, `refs/wisdom/records/${commit}`, 'record.json'));
+  const wanted = commits.filter(commit => listed.has(`${base}records/${commit}`) && !refs.has(`${base}records/${commit}`) && !commitData(project).records.read('own', commit));
   if (!wanted.length) { lines.push(`PR #${pull.number} came from the fork ${fork.fullName}, which has no Wisdom records of its commits`); return 0; }
   git(project, ['fetch', '--no-tags', '--no-prune', '--quiet', fork.cloneUrl, ...wanted.map(commit => `+${base}records/${commit}:refs/wisdom/records/${commit}`)]);
-  const keys = [...new Set(wanted.flatMap(commit => parseRecord(recordText(project, commit))?.sessions.filter(s => s.recorder).map(s => sessionKey(s.recorder!, s.id)) ?? []))]
+  const keys = [...new Set(wanted.flatMap(commit => parseRecord(commitData(project).records.text(commit))?.sessions.filter(s => s.recorder).map(s => sessionKey(s.recorder!, s.id)) ?? []))]
     .filter(key => listed.has(`${base}sessions/${key}`));
   if (keys.length) {
     git(project, ['fetch', '--no-tags', '--no-prune', '--quiet', fork.cloneUrl, ...keys.map(key => `+${base}sessions/${key}:${FETCHED}${key}`)]);
@@ -151,7 +153,7 @@ export async function relink(cwd: string, options: { range?: string; commitMap?:
     fetchRecordsOf(project, remote, policy, listed, pairs.map(([old]) => old), 0);
     for (const [old, next] of pairs) {
       // Only commits with something to point to: filter-repo lists Wisdom's own ref commits too.
-      if (!recordText(project, old) && !readLink(project, old)) continue;
+      if (!commitData(project).records.text(old) && !readLink(project, old)) continue;
       write({ commit: next, from: [old], how: 'filter-repo', basis: 'commit-map' });
       count++;
     }
@@ -161,7 +163,8 @@ export async function relink(cwd: string, options: { range?: string; commitMap?:
   if (options.range) {
     const commits = rangeCommits(project, options.range, lines);
     fetchRecordsOf(project, remote, policy, listed, commits, 0);
-    const open =commits.filter(sha => !recordText(project, sha) && !readLink(project, sha));
+    const records = commitData(project).records;
+    const open =commits.filter(sha => !records.text(sha) && !readLink(project, sha));
     lines.push(`${commits.length} commit${commits.length === 1 ? '' : 's'} in ${options.range}, ${open.length} with neither a record nor a link`);
     let left = open;
     if (open.length) {

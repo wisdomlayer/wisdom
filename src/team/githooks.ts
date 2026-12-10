@@ -5,7 +5,8 @@ import { buildRecord } from '../read/discovery.js';
 import { ReadStore } from '../storage/readstore.js';
 import { startDetached } from '../service/client.js';
 import { agentWork, readCommit, type CommitRecord, type RecordGuide } from './commits.js';
-import { commitFiles, FETCHED_RECORDS, git, gitIdentity, gitText, listRefs, oldPolicyNote, patchId, readFile, readPolicy, recordIds, recordRef, recorderId, remoteRef, resolve, setRef, teamCommit, type Policy } from './gitrefs.js';
+import { FETCHED_RECORDS, git, gitIdentity, gitText, oldPolicyNote, patchId, readPolicy, recordIds, recordRef, recorderId, remoteRef, teamCommit, type Policy } from './gitrefs.js';
+import { commitData } from '../commit-data/index.js';
 import { bin } from './hookfiles.js';
 import { writeGuide } from './writer.js';
 import { modelOn } from './guides.js';
@@ -133,15 +134,15 @@ function jobSummary(record: CommitRecord, started: number, how: string): string 
 
 /** Store a commit's record as a new version of its ref, on top of the one before. */
 function keepRecord(project: string, sha: string, record: CommitRecord): void {
-  setRef(project, recordRef(sha), commitFiles(project, { 'record.json': JSON.stringify(record, null, 2) + '\n' },
-    `wisdom record for ${sha}`, resolve(project, recordRef(sha))));
+  const records = commitData(project).records;
+  records.put(sha, JSON.stringify(record, null, 2) + '\n', `wisdom record for ${sha}`, records.version('own', sha));
 }
 
 /** Keep a guide just written, or why there is none. The writer can take minutes, so the record is
  * read again: whatever came to it meanwhile stays, and only the guide is added. `replace`: over a
  * guide already there (wisdom guide <commit>). Returns the record as it now is. */
 function keepGuide(project: string, sha: string, written: { guide?: RecordGuide; missing?: string }, policy: Policy | undefined, replace: boolean): CommitRecord {
-  const record = JSON.parse(readFile(project, recordRef(sha), 'record.json')!.toString('utf8')) as CommitRecord;
+  const record = JSON.parse(commitData(project).records.read('own', sha)!.toString('utf8')) as CommitRecord;
   if (record.guide && (!replace || (policy && finalGuide(project, sha)))) return record;
   if (written.guide) {
     const by = policy && policy.identity !== false ? gitIdentity(project)?.name : undefined;
@@ -161,7 +162,7 @@ export function recordCommit(dataDir: string, sha: string, options: { guide?: bo
   const policy = current && options.settings ? { ...current, guides: options.settings.writer } : current;
   const store = new ReadStore(dataDir);
   try {
-    const kept = readFile(project, recordRef(sha), 'record.json');
+    const kept = commitData(project).records.read('own', sha);
     let record: CommitRecord;
     if (kept) record = JSON.parse(kept.toString('utf8')) as CommitRecord;
     else {
@@ -219,11 +220,12 @@ export function guideCommit(dataDir: string, ref: string, options: { model?: boo
     const final = finalGuide(project, sha);
     if (final) throw new Error(`${short} already has a guide, by ${writtenBy(final)}${final.by ? ` for ${final.by}` : ''}, ${final.writtenAt.slice(0, 16).replace('T', ' ')}Z. It passed its check and was pushed, so it is final.`);
   }
-  let bytes = readFile(project, recordRef(sha), 'record.json');
+  const records = commitData(project).records;
+  let bytes = records.read('own', sha);
   if (!bytes && madeHere(project, sha)) {
     recordCommit(dataDir, sha, { guide: false });
     dropJob(dataDir, sha);
-    bytes = readFile(project, recordRef(sha), 'record.json');
+    bytes = records.read('own', sha);
   }
   if (!bytes) throw new Error(`No record was kept for ${short}: Wisdom keeps one for the commits you make while it records. `
     + `wisdom glance --commit ${short} works out its pieces now, but a guide needs the kept record and its window.`);
@@ -262,11 +264,11 @@ function finishDeadJobs(dataDir: string, log: (line: string) => void): void {
  * and no job still writing one. */
 /** Commits of `history` (the push's, pushHistory) whose record still has no guide. */
 function waitingForGuides(project: string, running: string[], history: Set<string>): string[] {
-  return [...listRefs(project, 'refs/wisdom/records/')].flatMap(([ref]) => {
-    const commit = ref.slice('refs/wisdom/records/'.length);
+  const records = commitData(project).records;
+  return [...records.list('own')].flatMap(([commit, version]) => {
     // Records of commits from before team mode was turned on are not pushed, so they get no guide here either.
     if (!history.has(commit) || running.includes(commit) || !teamCommit(project, commit)) return [];
-    const bytes = readFile(project, ref, 'record.json');
+    const bytes = records.at(version);
     const record = bytes ? JSON.parse(bytes.toString('utf8')) as CommitRecord : undefined;
     return record && agentWork(record) && !record.guide && !record.guideMissing ? [commit] : [];
   });
@@ -421,7 +423,7 @@ export function runGitHook(name: string, args: string[], dataDir: string, log: (
           // The push stopped part way (the remote could not be reached, or refused the sessions).
           // Links go first, so they may be there already; one quick try says, and any still
           // waiting go to the outbox, retried in the background.
-          if (listRefs(project, 'refs/wisdom/links/').size) {
+          if (commitData(project).links.list('own').size) {
             try { pushLinks(project, remote, tips); } catch (linkError) { queueLinks(dataDir, linkError instanceof Error ? linkError.message : String(linkError), tips); }
           }
           throw error;

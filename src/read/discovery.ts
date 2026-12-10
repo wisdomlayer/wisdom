@@ -8,7 +8,8 @@ import { nameOne } from './names.js';
 import { SearchIndex, type KeptTurn, type SearchHit, type SearchQuery, type SearchSession, type SearchTurn } from './search.js';
 import { adapter, sessionPlace } from '../harnesses/index.js';
 import { agentWork, explainsAll, projectOf, readCommit, toRecord, windowStart, windowTurns, workFor, type CommitInfo, type CommitRecord, type RecordStep, type Target } from '../team/commits.js';
-import { gitText, patchId, readFile, readPolicy, recordRef, recordText, recorderIn, refSafe } from '../team/gitrefs.js';
+import { gitText, patchId, readPolicy, recorderIn, refSafe } from '../team/gitrefs.js';
+import { commitData } from '../commit-data/index.js';
 import { addedTo, carriedRecords, followLinks, linkWords, readLink, type CommitLink } from '../team/links.js';
 import { plainGuide, problemSummary, writtenBy } from '../team/plain.js';
 import { wisdomVersion } from '../setup/doctor.js';
@@ -713,7 +714,8 @@ function commitGlance(captures: SessionStore, version: number, ref: string, from
   // A record worked out now names this project's own sessions only; a kept one's are found through it (renderRecord).
   const harnessOf = (id: string) => captures.database.manifests().find(m => m.captureId === id)?.harness;
   const next = { glance: true as const, commit: commit.sha, at: version };
-  const keptText = recordText(project, commit.sha);
+  const data = commitData(project);
+  const keptText = data.records.text(commit.sha);
   const kept: CommitRecord | undefined = keptText ? JSON.parse(keptText) : undefined;
   // A commit git or GitHub rewrote: its links lead to the records of the commits it came from
   // (links.ts). Read first; the message's Wisdom-Record lines are the backup.
@@ -727,7 +729,7 @@ function commitGlance(captures: SessionStore, version: number, ref: string, from
   const carried = linked?.some(item => item.record) ? [] : carriedRecords(project, commit.sha, kept);
   const recorder = recorderIn(captures.dataDir);
   let deleted: Set<string>;
-  try { deleted = new Set((JSON.parse(readFile(project, 'refs/wisdom/deleted', 'deleted.json')?.toString('utf8') ?? '[]') as { key: string }[]).map(d => d.key)); }
+  try { deleted = new Set((JSON.parse(data.deletions.read()?.toString('utf8') ?? '[]') as { key: string }[]).map(d => d.key)); }
   catch { deleted = new Set(); }
   const reader = { recorder, madeHere: committedHere(project, commit.sha), deleted };
   const lines = kept ? renderRecord(kept, version, stores, harnessOf, !readPolicy(project), reader)
@@ -764,7 +766,7 @@ function changeNote(project: string, commit: string, link: CommitLink): string {
   if (link.from.length !== 1 || link.basis === 'order') return '';
   const now = patchId(project, commit);
   let before: string | undefined;
-  try { before = (JSON.parse(recordText(project, link.from[0]) ?? 'null') as CommitRecord | null)?.patchId; } catch { before = undefined; }
+  try { before = (JSON.parse(commitData(project).records.text(link.from[0]) ?? 'null') as CommitRecord | null)?.patchId; } catch { before = undefined; }
   before ??= patchId(project, link.from[0]);
   return now && before && now !== before ? '; its change differs from the commit it came from (edited in the rewrite)' : '';
 }

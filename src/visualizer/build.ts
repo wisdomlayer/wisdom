@@ -14,7 +14,8 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { catFiles, git, listRefs, POLICY_FILE, recordRefs, refSafe } from '../team/gitrefs.js';
+import { catFiles, git, listRefs, POLICY_FILE, refSafe } from '../team/gitrefs.js';
+import { commitData } from '../commit-data/index.js';
 import { addedTo, followWith, loadLinks, withoutRewritten, type CommitLink, type LinkBasis, type LinkHow } from '../team/links.js';
 import { agentWork, explainsAll, type CommitRecord, type RecordStep } from '../team/commits.js';
 import { problemSummary } from '../team/plain.js';
@@ -129,8 +130,9 @@ export function buildData(input: BuildInput): Map<string, unknown> {
   // another commit than the one it is kept under is not shown, as `glance --commit` does.
   // All read in one git process each: records, then links.
   const byCommit = new Map<string, CommitRecord>(), byId = new Map<string, CommitRecord[]>();
-  const kept = [...recordRefs(project)];
-  const recordBytes = catFiles(project, kept.map(([, ref]) => `${ref}:record.json`));
+  const records = commitData(project).records;
+  const kept = [...records.known()];
+  const recordBytes = records.atMany(kept.map(([, version]) => version));
   kept.forEach(([commit], k) => {
     try {
       const record = JSON.parse(recordBytes[k]?.toString('utf8') ?? 'null') as CommitRecord | null;
@@ -481,7 +483,7 @@ const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 export function writeData(dir: string, input: BuildInput, files: Map<string, unknown>): { manifest: C.Manifest; made: number; reused: number } {
   const head = git(input.project, ['rev-parse', input.main.ref]).toString('utf8').trim();
   const inputs: Record<string, string> = {};
-  for (const [ref, sha] of listRefs(input.project, 'refs/wisdom/')) inputs[ref] = sha;
+  for (const [name, version] of commitData(input.project).fingerprint()) inputs[name] = version;
   const tips = new Map([...listRefs(input.project, 'refs/heads/'), ...listRefs(input.project, 'refs/remotes/')]);
   for (const branch of [input.main, ...input.branches]) { const sha = tips.get(branch.ref); if (sha) inputs[branch.ref] = sha; }
 

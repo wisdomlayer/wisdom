@@ -11,6 +11,7 @@ import { gitText, listRefs, recorderIn } from '../team/gitrefs.js';
 import { ReadStore } from '../storage/readstore.js';
 import { remoteSessions, storeEvidence, type RemoteSessions } from './evidence.js';
 import { readDeleted } from '../team/team.js';
+import { commitData } from '../commit-data/index.js';
 import type { SessionStore } from '../storage/store.js';
 import { buildData, writeData, type BuildInput } from './build.js';
 import type { Manifest } from './contract.js';
@@ -36,7 +37,9 @@ export function localMain(project: string): string | undefined {
 
 /** What changes a local build: branch tips, Wisdom's refs, and each session's newest record. */
 export function localSignature(project: string, store: ReadStore): string {
-  const refs = maybe(project, ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads/', 'refs/wisdom/']);
+  // Branch tips, then Wisdom's commit data, one "name version" a line (as git's for-each-ref once gave them).
+  let refs = '';
+  try { refs = [...listRefs(project, 'refs/heads/'), ...commitData(project).fingerprint()].map(([name, version]) => `${name} ${version}`).join('\n'); } catch { refs = ''; }
   const sessions = [...store.database.sessionVersions()].sort(([a], [b]) => a.localeCompare(b)).map(([id, n]) => `${id}=${n}`).join(',');
   return `${refs}\n${sessions}`;
 }

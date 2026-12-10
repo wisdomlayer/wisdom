@@ -2,7 +2,8 @@ import path from 'node:path';
 import { buildRecord } from '../read/discovery.js';
 import { readCommit } from './commits.js';
 import { postCommitInstalled, retryJobs } from './githooks.js';
-import { commitFiles, gitDirs, gitText, readHead, recordRef, refExists, recorderId, resolve, setRef } from './gitrefs.js';
+import { gitDirs, gitText, readHead, recorderId, resolve } from './gitrefs.js';
+import { commitData } from '../commit-data/index.js';
 import type { SessionStore } from '../storage/store.js';
 
 /** Notices commits made in the project and keeps a record of each, in local git refs, so the
@@ -59,7 +60,8 @@ export class CommitWatcher {
   /** Keep a record for this commit, if it is this person's and new. */
   record(sha: string): boolean {
     const project = this.project;
-    if (refExists(project, recordRef(sha))) return false;
+    const records = commitData(project).records;
+    if (records.version('own', sha)) return false;
     const [parents, committer] = gitText(project, ['log', '-1', '--format=%P%n%ce', sha]).split('\n');
     if (parents.trim().split(' ').length > 1) return false;
     let me = '';
@@ -70,7 +72,7 @@ export class CommitWatcher {
     const record = buildRecord(this.captures, this.captures.database.revision, project, commit, { made: 'commit', recorder: recorderId(this.dataDir) });
     // No recordId: without Wisdom's hooks no line of the message is this commit's own; one
     // there was carried from another commit (a squash), and names that one.
-    setRef(project, recordRef(sha), commitFiles(project, { 'record.json': JSON.stringify(record, null, 2) + '\n' }, `wisdom record for ${sha}`));
+    records.put(sha, JSON.stringify(record, null, 2) + '\n', `wisdom record for ${sha}`);
     return true;
   }
 }
