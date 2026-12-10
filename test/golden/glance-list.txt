@@ -1,0 +1,8 @@
+sessions · 2, newest first · version 29
+
+golden-session-2  pi  recording  <time>  1 turn  <root>/project
+golden-session-1  claude-code  recording  <time>  2 turns  <root>/project
+
+To read one, glance its ID or its first 8 characters.
+
+complete · 6 lines

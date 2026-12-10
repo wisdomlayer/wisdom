@@ -1,0 +1,1102 @@
+{
+  "change/121.json": {
+    "id": "121",
+    "pr": 121,
+    "title": "Bump express to 5.1",
+    "state": "merged",
+    "author": "maya",
+    "branch": "chore/express-5",
+    "base": "850a1cd1a851be811ebc0d0f0c0687c7e1cd6871",
+    "commits": [
+      {
+        "sha": "7a2f8eb3fd06847f6da5b87605c3c689a48a977e",
+        "subject": "Bump express to 5.1",
+        "author": "maya",
+        "committedAt": "<time>",
+        "parents": [
+          "850a1cd1a851be811ebc0d0f0c0687c7e1cd6871"
+        ],
+        "sessions": 1,
+        "status": "good",
+        "reasons": []
+      }
+    ],
+    "landed": {
+      "how": "merge",
+      "at": "<time>",
+      "onMain": [
+        {
+          "sha": "eeca8f8cb812d3e17fe95823a141da59fc5b8ded",
+          "merge": true
+        }
+      ]
+    },
+    "status": "good",
+    "reasons": [],
+    "sessions": [
+      "r1/s1"
+    ],
+    "needs": []
+  },
+  "change/124.json": {
+    "id": "124",
+    "pr": 124,
+    "title": "Healthcheck endpoint",
+    "state": "merged",
+    "author": "maya",
+    "branch": "",
+    "base": "eeca8f8cb812d3e17fe95823a141da59fc5b8ded",
+    "commits": [
+      {
+        "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "subject": "g1",
+        "author": "maya",
+        "committedAt": "<time>",
+        "parents": [],
+        "sessions": 1,
+        "status": "good",
+        "reasons": []
+      },
+      {
+        "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "subject": "g2",
+        "author": "maya",
+        "committedAt": "<time>",
+        "parents": [],
+        "sessions": 1,
+        "status": "attention",
+        "reasons": [
+          {
+            "code": "session-missing",
+            "session": "r1/sX"
+          }
+        ]
+      }
+    ],
+    "landed": {
+      "how": "squash",
+      "at": "<time>",
+      "onMain": [
+        {
+          "sha": "c40820b46e1753c6e4e14c6f6881ad1f73054a8b",
+          "from": {
+            "commits": [
+              "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            ],
+            "how": "squash-merge",
+            "basis": "github",
+            "writer": "ci",
+            "pr": 124
+          }
+        }
+      ]
+    },
+    "status": "attention",
+    "reasons": [
+      {
+        "code": "session-missing",
+        "session": "r1/sX",
+        "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    ],
+    "sessions": [
+      "r1/s1",
+      "r1/sX"
+    ],
+    "needs": [
+      {
+        "code": "session-missing",
+        "session": "r1/sX",
+        "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    ]
+  },
+  "change/126.json": {
+    "id": "126",
+    "pr": 126,
+    "title": "Reword setup",
+    "state": "merged",
+    "author": "maya",
+    "branch": "",
+    "base": "f37ea02207031929be1e3527bd6d68b60ed522cc",
+    "commits": [
+      {
+        "sha": "cccccccccccccccccccccccccccccccccccccccc",
+        "subject": "o1",
+        "author": "maya",
+        "committedAt": "<time>",
+        "parents": [],
+        "sessions": 1,
+        "status": "good",
+        "reasons": []
+      },
+      {
+        "sha": "dddddddddddddddddddddddddddddddddddddddd",
+        "subject": "o2",
+        "author": "maya",
+        "committedAt": "<time>",
+        "parents": [],
+        "sessions": 1,
+        "status": "good",
+        "reasons": []
+      }
+    ],
+    "landed": {
+      "how": "rebase",
+      "at": "<time>",
+      "onMain": [
+        {
+          "sha": "66561628cd171fb3f018f2b706f3b0023e788c86",
+          "from": {
+            "commits": [
+              "cccccccccccccccccccccccccccccccccccccccc"
+            ],
+            "how": "rebase-merge",
+            "basis": "patch-id",
+            "writer": "ci",
+            "pr": 126
+          }
+        },
+        {
+          "sha": "726bc96cc726031841de8b71565741a887fa2420",
+          "from": {
+            "commits": [
+              "dddddddddddddddddddddddddddddddddddddddd"
+            ],
+            "how": "rebase-merge",
+            "basis": "order",
+            "writer": "ci",
+            "pr": 126
+          }
+        }
+      ]
+    },
+    "status": "attention",
+    "reasons": [
+      {
+        "code": "order-link",
+        "commit": "726bc96cc726031841de8b71565741a887fa2420"
+      }
+    ],
+    "sessions": [
+      "r1/s1"
+    ],
+    "needs": [
+      {
+        "code": "order-link",
+        "commit": "726bc96cc726031841de8b71565741a887fa2420"
+      }
+    ]
+  },
+  "commit/5d097656d41ccd143fd2af3beb338c1d12096b3e.json": {
+    "sha": "5d097656d41ccd143fd2af3beb338c1d12096b3e",
+    "subject": "Try backoff",
+    "author": "maya",
+    "committedAt": "<time>",
+    "parents": [
+      "726bc96cc726031841de8b71565741a887fa2420"
+    ],
+    "sessions": 2,
+    "status": "look",
+    "reasons": [
+      {
+        "code": "two-sessions",
+        "path": "f1.txt"
+      }
+    ],
+    "message": "Try backoff",
+    "found": {
+      "by": "record"
+    },
+    "files": [
+      {
+        "path": "f1.txt",
+        "operation": "modify",
+        "added": 1,
+        "removed": 0,
+        "pieces": [
+          {
+            "header": "@@ -1 +1 @@",
+            "state": "two-sessions",
+            "unexplained": 0,
+            "steps": [
+              {
+                "session": "r1/s1",
+                "position": "t1/c1",
+                "turn": 1,
+                "attribution": "observed-during-tool"
+              },
+              {
+                "session": "r1/s2",
+                "position": "t2/c1",
+                "turn": 2,
+                "attribution": "observed-during-tool"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "guide": {
+      "text": "## Summary\nfine",
+      "writer": "test",
+      "writtenAt": "<time>",
+      "problems": []
+    },
+    "sessionsNamed": [
+      {
+        "key": "r1/s1",
+        "id": "s1",
+        "harness": "claude-code",
+        "person": "maya",
+        "present": true
+      },
+      {
+        "key": "r1/s2",
+        "id": "s2",
+        "harness": "claude-code",
+        "person": "maya",
+        "present": true
+      }
+    ]
+  },
+  "commit/66561628cd171fb3f018f2b706f3b0023e788c86.json": {
+    "sha": "66561628cd171fb3f018f2b706f3b0023e788c86",
+    "subject": "Fix doc links",
+    "author": "maya",
+    "committedAt": "<time>",
+    "parents": [
+      "f37ea02207031929be1e3527bd6d68b60ed522cc"
+    ],
+    "sessions": 1,
+    "from": {
+      "commits": [
+        "cccccccccccccccccccccccccccccccccccccccc"
+      ],
+      "how": "rebase-merge",
+      "basis": "patch-id",
+      "writer": "ci",
+      "pr": 126
+    },
+    "status": "good",
+    "reasons": [],
+    "message": "Fix doc links",
+    "found": {
+      "by": "link",
+      "link": {
+        "commits": [
+          "cccccccccccccccccccccccccccccccccccccccc"
+        ],
+        "how": "rebase-merge",
+        "basis": "patch-id",
+        "writer": "ci",
+        "pr": 126
+      }
+    },
+    "files": [
+      {
+        "path": "o1.txt",
+        "operation": "modify",
+        "added": 1,
+        "removed": 0,
+        "pieces": [
+          {
+            "header": "@@ -1 +1 @@",
+            "state": "recorded",
+            "unexplained": 0,
+            "steps": [
+              {
+                "session": "r1/s1",
+                "position": "t1/c1",
+                "turn": 1,
+                "attribution": "observed-during-tool"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "guide": {
+      "text": "## Summary\nfine",
+      "writer": "test",
+      "writtenAt": "<time>",
+      "problems": []
+    },
+    "sessionsNamed": [
+      {
+        "key": "r1/s1",
+        "id": "s1",
+        "harness": "claude-code",
+        "person": "maya",
+        "present": true
+      }
+    ],
+    "change": "126"
+  },
+  "commit/726bc96cc726031841de8b71565741a887fa2420.json": {
+    "sha": "726bc96cc726031841de8b71565741a887fa2420",
+    "subject": "Reword setup",
+    "author": "maya",
+    "committedAt": "<time>",
+    "parents": [
+      "66561628cd171fb3f018f2b706f3b0023e788c86"
+    ],
+    "sessions": 1,
+    "from": {
+      "commits": [
+        "dddddddddddddddddddddddddddddddddddddddd"
+      ],
+      "how": "rebase-merge",
+      "basis": "order",
+      "writer": "ci",
+      "pr": 126
+    },
+    "status": "attention",
+    "reasons": [
+      {
+        "code": "order-link",
+        "commit": "dddddddddddddddddddddddddddddddddddddddd"
+      }
+    ],
+    "message": "Reword setup",
+    "found": {
+      "by": "link",
+      "link": {
+        "commits": [
+          "dddddddddddddddddddddddddddddddddddddddd"
+        ],
+        "how": "rebase-merge",
+        "basis": "order",
+        "writer": "ci",
+        "pr": 126
+      }
+    },
+    "files": [
+      {
+        "path": "o2.txt",
+        "operation": "modify",
+        "added": 1,
+        "removed": 0,
+        "pieces": [
+          {
+            "header": "@@ -1 +1 @@",
+            "state": "recorded",
+            "unexplained": 0,
+            "steps": [
+              {
+                "session": "r1/s1",
+                "position": "t1/c1",
+                "turn": 1,
+                "attribution": "observed-during-tool"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "guide": {
+      "text": "## Summary\nfine",
+      "writer": "test",
+      "writtenAt": "<time>",
+      "problems": []
+    },
+    "sessionsNamed": [
+      {
+        "key": "r1/s1",
+        "id": "s1",
+        "harness": "claude-code",
+        "person": "maya",
+        "present": true
+      }
+    ],
+    "change": "126"
+  },
+  "commit/7a2f8eb3fd06847f6da5b87605c3c689a48a977e.json": {
+    "sha": "7a2f8eb3fd06847f6da5b87605c3c689a48a977e",
+    "subject": "Bump express to 5.1",
+    "author": "maya",
+    "committedAt": "<time>",
+    "parents": [
+      "850a1cd1a851be811ebc0d0f0c0687c7e1cd6871"
+    ],
+    "sessions": 1,
+    "status": "good",
+    "reasons": [],
+    "message": "Bump express to 5.1",
+    "found": {
+      "by": "record"
+    },
+    "files": [
+      {
+        "path": "x1.txt",
+        "operation": "modify",
+        "added": 1,
+        "removed": 0,
+        "pieces": [
+          {
+            "header": "@@ -1 +1 @@",
+            "state": "recorded",
+            "unexplained": 0,
+            "steps": [
+              {
+                "session": "r1/s1",
+                "position": "t1/c1",
+                "turn": 1,
+                "attribution": "observed-during-tool"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "guide": {
+      "text": "## Summary\nfine",
+      "writer": "test",
+      "writtenAt": "<time>",
+      "problems": []
+    },
+    "sessionsNamed": [
+      {
+        "key": "r1/s1",
+        "id": "s1",
+        "harness": "claude-code",
+        "person": "maya",
+        "present": true
+      }
+    ],
+    "change": "121"
+  },
+  "commit/850a1cd1a851be811ebc0d0f0c0687c7e1cd6871.json": {
+    "sha": "850a1cd1a851be811ebc0d0f0c0687c7e1cd6871",
+    "subject": "Turn on team mode",
+    "author": "maya",
+    "committedAt": "<time>",
+    "parents": [
+      "1fbd3a6dae233268f4b625bd7911ca15491b2885"
+    ],
+    "sessions": 0,
+    "status": "none",
+    "reasons": [
+      {
+        "code": "no-record"
+      }
+    ],
+    "message": "Turn on team mode",
+    "found": {
+      "by": "unlinked",
+      "cause": "no Wisdom-Record line, no record, no link: made without Wisdom, or the line was removed"
+    },
+    "files": [],
+    "sessionsNamed": []
+  },
+  "commit/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json": {
+    "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "subject": "g1",
+    "author": "maya",
+    "committedAt": "<time>",
+    "parents": [],
+    "sessions": 1,
+    "status": "good",
+    "reasons": [],
+    "message": "g1",
+    "found": {
+      "by": "record"
+    },
+    "files": [
+      {
+        "path": "g1.txt",
+        "operation": "modify",
+        "added": 1,
+        "removed": 0,
+        "pieces": [
+          {
+            "header": "@@ -1 +1 @@",
+            "state": "recorded",
+            "unexplained": 0,
+            "steps": [
+              {
+                "session": "r1/s1",
+                "position": "t1/c1",
+                "turn": 1,
+                "attribution": "observed-during-tool"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "guide": {
+      "text": "## Summary\nfine",
+      "writer": "test",
+      "writtenAt": "<time>",
+      "problems": []
+    },
+    "sessionsNamed": [
+      {
+        "key": "r1/s1",
+        "id": "s1",
+        "harness": "claude-code",
+        "person": "maya",
+        "present": true
+      }
+    ],
+    "change": "124"
+  },
+  "commit/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.json": {
+    "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "subject": "g2",
+    "author": "maya",
+    "committedAt": "<time>",
+    "parents": [],
+    "sessions": 1,
+    "status": "attention",
+    "reasons": [
+      {
+        "code": "session-missing",
+        "session": "r1/sX"
+      }
+    ],
+    "message": "g2",
+    "found": {
+      "by": "record"
+    },
+    "files": [
+      {
+        "path": "g2.txt",
+        "operation": "modify",
+        "added": 1,
+        "removed": 0,
+        "pieces": [
+          {
+            "header": "@@ -1 +1 @@",
+            "state": "recorded",
+            "unexplained": 0,
+            "steps": [
+              {
+                "session": "r1/sX",
+                "position": "t1/c1",
+                "turn": 1,
+                "attribution": "observed-during-tool"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "guide": {
+      "text": "## Summary\nfine",
+      "writer": "test",
+      "writtenAt": "<time>",
+      "problems": []
+    },
+    "sessionsNamed": [
+      {
+        "key": "r1/sX",
+        "id": "sX",
+        "harness": "claude-code",
+        "person": "maya",
+        "present": false
+      }
+    ],
+    "change": "124"
+  },
+  "commit/c40820b46e1753c6e4e14c6f6881ad1f73054a8b.json": {
+    "sha": "c40820b46e1753c6e4e14c6f6881ad1f73054a8b",
+    "subject": "Healthcheck endpoint (#124)",
+    "author": "maya",
+    "committedAt": "<time>",
+    "parents": [
+      "eeca8f8cb812d3e17fe95823a141da59fc5b8ded"
+    ],
+    "sessions": 2,
+    "from": {
+      "commits": [
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      ],
+      "how": "squash-merge",
+      "basis": "github",
+      "writer": "ci",
+      "pr": 124
+    },
+    "status": "attention",
+    "reasons": [
+      {
+        "code": "session-missing",
+        "session": "r1/sX"
+      }
+    ],
+    "message": "Healthcheck endpoint (#124)",
+    "found": {
+      "by": "link",
+      "link": {
+        "commits": [
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ],
+        "how": "squash-merge",
+        "basis": "github",
+        "writer": "ci",
+        "pr": 124
+      }
+    },
+    "files": [
+      {
+        "path": "g1.txt",
+        "operation": "modify",
+        "added": 1,
+        "removed": 0,
+        "pieces": [
+          {
+            "header": "@@ -1 +1 @@",
+            "state": "recorded",
+            "unexplained": 0,
+            "steps": [
+              {
+                "session": "r1/s1",
+                "position": "t1/c1",
+                "turn": 1,
+                "attribution": "observed-during-tool"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "path": "g2.txt",
+        "operation": "modify",
+        "added": 1,
+        "removed": 0,
+        "pieces": [
+          {
+            "header": "@@ -1 +1 @@",
+            "state": "recorded",
+            "unexplained": 0,
+            "steps": [
+              {
+                "session": "r1/sX",
+                "position": "t1/c1",
+                "turn": 1,
+                "attribution": "observed-during-tool"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "guide": {
+      "text": "## Summary\nfine",
+      "writer": "test",
+      "writtenAt": "<time>",
+      "problems": []
+    },
+    "sessionsNamed": [
+      {
+        "key": "r1/s1",
+        "id": "s1",
+        "harness": "claude-code",
+        "person": "maya",
+        "present": true
+      },
+      {
+        "key": "r1/sX",
+        "id": "sX",
+        "harness": "claude-code",
+        "person": "maya",
+        "present": false
+      }
+    ],
+    "change": "124"
+  },
+  "commit/cccccccccccccccccccccccccccccccccccccccc.json": {
+    "sha": "cccccccccccccccccccccccccccccccccccccccc",
+    "subject": "o1",
+    "author": "maya",
+    "committedAt": "<time>",
+    "parents": [],
+    "sessions": 1,
+    "status": "good",
+    "reasons": [],
+    "message": "o1",
+    "found": {
+      "by": "record"
+    },
+    "files": [
+      {
+        "path": "o1.txt",
+        "operation": "modify",
+        "added": 1,
+        "removed": 0,
+        "pieces": [
+          {
+            "header": "@@ -1 +1 @@",
+            "state": "recorded",
+            "unexplained": 0,
+            "steps": [
+              {
+                "session": "r1/s1",
+                "position": "t1/c1",
+                "turn": 1,
+                "attribution": "observed-during-tool"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "guide": {
+      "text": "## Summary\nfine",
+      "writer": "test",
+      "writtenAt": "<time>",
+      "problems": []
+    },
+    "sessionsNamed": [
+      {
+        "key": "r1/s1",
+        "id": "s1",
+        "harness": "claude-code",
+        "person": "maya",
+        "present": true
+      }
+    ],
+    "change": "126"
+  },
+  "commit/dddddddddddddddddddddddddddddddddddddddd.json": {
+    "sha": "dddddddddddddddddddddddddddddddddddddddd",
+    "subject": "o2",
+    "author": "maya",
+    "committedAt": "<time>",
+    "parents": [],
+    "sessions": 1,
+    "status": "good",
+    "reasons": [],
+    "message": "o2",
+    "found": {
+      "by": "record"
+    },
+    "files": [
+      {
+        "path": "o2.txt",
+        "operation": "modify",
+        "added": 1,
+        "removed": 0,
+        "pieces": [
+          {
+            "header": "@@ -1 +1 @@",
+            "state": "recorded",
+            "unexplained": 0,
+            "steps": [
+              {
+                "session": "r1/s1",
+                "position": "t1/c1",
+                "turn": 1,
+                "attribution": "observed-during-tool"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "guide": {
+      "text": "## Summary\nfine",
+      "writer": "test",
+      "writtenAt": "<time>",
+      "problems": []
+    },
+    "sessionsNamed": [
+      {
+        "key": "r1/s1",
+        "id": "s1",
+        "harness": "claude-code",
+        "person": "maya",
+        "present": true
+      }
+    ],
+    "change": "126"
+  },
+  "commit/eeca8f8cb812d3e17fe95823a141da59fc5b8ded.json": {
+    "sha": "eeca8f8cb812d3e17fe95823a141da59fc5b8ded",
+    "subject": "Merge pull request #121 from org/chore/express-5",
+    "author": "maya",
+    "committedAt": "<time>",
+    "parents": [
+      "850a1cd1a851be811ebc0d0f0c0687c7e1cd6871",
+      "7a2f8eb3fd06847f6da5b87605c3c689a48a977e"
+    ],
+    "sessions": 0,
+    "status": "good",
+    "reasons": [],
+    "message": "Merge pull request #121 from org/chore/express-5\n\nBump express to 5.1",
+    "found": {
+      "by": "unlinked",
+      "cause": "no Wisdom-Record line, no record, no link: made without Wisdom, or the line was removed"
+    },
+    "files": [],
+    "sessionsNamed": [],
+    "change": "121"
+  },
+  "commit/f37ea02207031929be1e3527bd6d68b60ed522cc.json": {
+    "sha": "f37ea02207031929be1e3527bd6d68b60ed522cc",
+    "subject": "Pin Node 24",
+    "author": "maya",
+    "committedAt": "<time>",
+    "parents": [
+      "c40820b46e1753c6e4e14c6f6881ad1f73054a8b"
+    ],
+    "sessions": 1,
+    "status": "attention",
+    "reasons": [
+      {
+        "code": "guide-problems",
+        "detail": "t9 names no real step."
+      }
+    ],
+    "message": "Pin Node 24",
+    "found": {
+      "by": "record"
+    },
+    "files": [
+      {
+        "path": "d1.txt",
+        "operation": "modify",
+        "added": 1,
+        "removed": 0,
+        "pieces": [
+          {
+            "header": "@@ -1 +1 @@",
+            "state": "recorded",
+            "unexplained": 0,
+            "steps": [
+              {
+                "session": "r1/s1",
+                "position": "t1/c1",
+                "turn": 1,
+                "attribution": "observed-during-tool"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "guide": {
+      "text": "BAD guide",
+      "writer": "test",
+      "writtenAt": "<time>",
+      "problems": [
+        "t9 names no real step"
+      ]
+    },
+    "sessionsNamed": [
+      {
+        "key": "r1/s1",
+        "id": "s1",
+        "harness": "claude-code",
+        "person": "maya",
+        "present": true
+      }
+    ]
+  },
+  "index.json": {
+    "main": "main",
+    "since": "team-mode",
+    "changes": {
+      "entries": [
+        {
+          "kind": "change",
+          "change": "126",
+          "title": "Reword setup",
+          "author": "maya",
+          "landedAt": "<time>",
+          "how": "rebase",
+          "onMain": [
+            "66561628cd171fb3f018f2b706f3b0023e788c86",
+            "726bc96cc726031841de8b71565741a887fa2420"
+          ],
+          "commits": 2,
+          "sessions": 1,
+          "status": "attention",
+          "reasons": [
+            {
+              "code": "order-link",
+              "commit": "726bc96cc726031841de8b71565741a887fa2420"
+            }
+          ]
+        },
+        {
+          "kind": "direct",
+          "commit": {
+            "sha": "f37ea02207031929be1e3527bd6d68b60ed522cc",
+            "subject": "Pin Node 24",
+            "author": "maya",
+            "committedAt": "<time>",
+            "parents": [
+              "c40820b46e1753c6e4e14c6f6881ad1f73054a8b"
+            ],
+            "sessions": 1,
+            "status": "attention",
+            "reasons": [
+              {
+                "code": "guide-problems",
+                "detail": "t9 names no real step."
+              }
+            ]
+          }
+        },
+        {
+          "kind": "change",
+          "change": "124",
+          "title": "Healthcheck endpoint",
+          "author": "maya",
+          "landedAt": "<time>",
+          "how": "squash",
+          "onMain": [
+            "c40820b46e1753c6e4e14c6f6881ad1f73054a8b"
+          ],
+          "commits": 2,
+          "sessions": 2,
+          "status": "attention",
+          "reasons": [
+            {
+              "code": "session-missing",
+              "session": "r1/sX",
+              "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            }
+          ]
+        },
+        {
+          "kind": "change",
+          "change": "121",
+          "title": "Bump express to 5.1",
+          "author": "maya",
+          "landedAt": "<time>",
+          "how": "merge",
+          "onMain": [
+            "eeca8f8cb812d3e17fe95823a141da59fc5b8ded"
+          ],
+          "commits": 1,
+          "sessions": 1,
+          "status": "good",
+          "reasons": []
+        },
+        {
+          "kind": "direct",
+          "commit": {
+            "sha": "850a1cd1a851be811ebc0d0f0c0687c7e1cd6871",
+            "subject": "Turn on team mode",
+            "author": "maya",
+            "committedAt": "<time>",
+            "parents": [
+              "1fbd3a6dae233268f4b625bd7911ca15491b2885"
+            ],
+            "sessions": 0,
+            "status": "none",
+            "reasons": [
+              {
+                "code": "no-record"
+              }
+            ]
+          }
+        }
+      ],
+      "earlier": {
+        "commits": 1,
+        "oldest": "1fbd3a6dae233268f4b625bd7911ca15491b2885",
+        "newest": "1fbd3a6dae233268f4b625bd7911ca15491b2885"
+      }
+    },
+    "branches": [
+      {
+        "name": "feat/x",
+        "author": "maya",
+        "lastActiveAt": "<time>",
+        "recent": [
+          {
+            "sha": "5d097656d41ccd143fd2af3beb338c1d12096b3e",
+            "subject": "Try backoff",
+            "author": "maya",
+            "committedAt": "<time>",
+            "parents": [
+              "726bc96cc726031841de8b71565741a887fa2420"
+            ],
+            "sessions": 2,
+            "status": "look",
+            "reasons": [
+              {
+                "code": "two-sessions",
+                "path": "f1.txt"
+              }
+            ]
+          }
+        ],
+        "commits": 1,
+        "sessions": 2,
+        "status": "look",
+        "reasons": [
+          {
+            "code": "two-sessions",
+            "path": "f1.txt",
+            "commit": "5d097656d41ccd143fd2af3beb338c1d12096b3e"
+          }
+        ]
+      }
+    ],
+    "branchDays": 90,
+    "people": [
+      {
+        "username": "maya",
+        "initials": "M",
+        "commits": 8,
+        "sessions": 3,
+        "changes": 3,
+        "lastActiveAt": "<time>"
+      }
+    ],
+    "sessions": [
+      {
+        "key": "r1/s1",
+        "id": "s1",
+        "harness": "claude-code",
+        "person": "maya",
+        "title": "session s1",
+        "turns": 3,
+        "commits": [
+          "cccccccccccccccccccccccccccccccccccccccc",
+          "dddddddddddddddddddddddddddddddddddddddd",
+          "f37ea02207031929be1e3527bd6d68b60ed522cc",
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "7a2f8eb3fd06847f6da5b87605c3c689a48a977e",
+          "5d097656d41ccd143fd2af3beb338c1d12096b3e"
+        ],
+        "lastActiveAt": "<time>",
+        "path": "session/r1/s1"
+      },
+      {
+        "key": "r1/sX",
+        "id": "sX",
+        "harness": "claude-code",
+        "person": "maya",
+        "title": "",
+        "turns": 0,
+        "commits": [
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ],
+        "lastActiveAt": "<time>",
+        "path": "session/r1/sX"
+      },
+      {
+        "key": "r1/s2",
+        "id": "s2",
+        "harness": "claude-code",
+        "person": "maya",
+        "title": "session s2",
+        "turns": 3,
+        "commits": [
+          "5d097656d41ccd143fd2af3beb338c1d12096b3e"
+        ],
+        "lastActiveAt": "<time>",
+        "path": "session/r1/s2"
+      }
+    ]
+  }
+}

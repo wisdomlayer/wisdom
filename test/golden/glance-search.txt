@@ -1,0 +1,13 @@
+search · "two" · 2 turns with all the words, best first · version 29
+To read one, open its position, such as {"capture":"golden-session-1","open":"t2"}. A result says where the words are, not that it answers the question.
+
+t2 in golden-session-1  claude-code  <time> · 1 tool call · changed a.ts
+    in        Make two say TWO.
+    match     input: Make two say TWO.
+
+t1 in golden-session-2  pi  <time> · no tool calls · no changes
+    in        What does two say now?
+    match     input: What does two say now?
+
+
+complete · 11 lines

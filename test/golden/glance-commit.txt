@@ -1,0 +1,23 @@
+commit <commit> · two says TWO · committed <time> · version 29
+parent <start> · 1 file · 1 piece: 1 from recorded steps
+record kept when the commit was made, <time>
+the commit's own diff: git show <commit>
+
+a.ts · modify · +1 −1
+    @@ -2,1 +2,1 @@  t2/c1 in session golden-s
+
+sessions
+    golden-session-1  claude-code  t2/c1 · window t1–t2
+    window: from the start of these sessions (no earlier commit of yours on this branch), up to this commit
+
+To read a step, open its position in its session, such as {"capture":"golden-s","open":"t2/c1"}.
+
+guide · plain, built from the record now, no model · derived, not evidence · not stored; a model guide on request: wisdom guide <commit> --model
+    ## Summary
+    two says TWO. Written by Wisdom from the commit's record, without a model: the turns that made it and what was asked in each. It does not say why beyond those requests.
+
+    ## Turns
+    - t2 in session golden-s · 1 piece in a.ts
+      Made in [t2 golden-s] (claude-code). Asked: "Make two say TWO.".
+
+complete · 21 lines

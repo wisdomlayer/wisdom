@@ -1,0 +1,7 @@
+1 commits · 1 need attention
+
+5d097656d41c  Try backoff
+    session s1 is not on <root>-remote.git · session s2 is not on <root>-remote.git
+
+warning: 1 guide written by a model, so it may be wrong: the check proves its citations exist, not that it is right
+to fix a session: it goes with its author's next push; then re-run this check

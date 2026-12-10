@@ -1,0 +1,17 @@
+t1 · session golden-s · version 29 · 0 tokens
+c2  Bash · failed · 340 ms · → p1
+    input     {"command":"npm test"}
+    output
+        {
+          "stdout": "PASS b.test.ts\nFAIL a.test.ts\n  expected TWO, got two\nTests: 1 failed, 1 passed\n",
+          "stderr": "",
+          "interrupted": false
+        }
+
+p1  test-output.log · create · +1 −0 · observed during c2
+    --- /dev/null	
+    +++ test-output.log	
+    @@ -0,0 +1,1 @@
+    +FAIL a.test.ts
+
+complete · 15 lines
