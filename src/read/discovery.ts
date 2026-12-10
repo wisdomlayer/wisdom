@@ -7,12 +7,12 @@ import { betterResult, conversation, type Change, type Subagent, type TurnItem }
 import { nameOne } from './names.js';
 import { SearchIndex, type KeptTurn, type SearchHit, type SearchQuery, type SearchSession, type SearchTurn } from './search.js';
 import { adapter, sessionPlace } from '../harnesses/index.js';
-import { agentWork, explainsAll, projectOf, readCommit, toRecord, windowStart, windowTurns, workFor, type CommitInfo, type CommitRecord, type RecordStep, type Target } from '../team/commits.js';
+import { agentWork, explainsAll, projectOf, readCommit, type CommitRecord, type RecordStep } from '../team/commits.js';
+import { attribute } from '../commit-rules/attribution.js';
 import { gitText, patchId, readPolicy, recorderIn, refSafe } from '../team/gitrefs.js';
 import { commitData } from '../commit-data/index.js';
 import { addedTo, carriedRecords, followLinks, linkWords, readLink, type CommitLink } from '../team/links.js';
 import { plainGuide, problemSummary, writtenBy } from '../team/plain.js';
-import { wisdomVersion } from '../setup/doctor.js';
 
 /** The agent-facing ledger. Two moves over one session: glance (its shape and one entry
  * per turn) and open (one position, whole). Responses are plain text in recorded order.
@@ -632,7 +632,7 @@ function searchTurns(context: Context, held: ReadonlyMap<string, string> = new M
 
 /** Where a recorded change sits in its session, as a position that can be opened:
  * the call it was observed during, or its turn or subagent when no call was running. */
-function positioner(captures: SessionStore, version: number): (record: LedgerRecord) => string {
+export function positioner(captures: SessionStore, version: number): (record: LedgerRecord) => string {
   const sessions = new Map<string, { s: Shape; items: Map<string, TurnItem[]> }>();
   return record => {
     let session = sessions.get(record.captureId);
@@ -662,27 +662,6 @@ function positioner(captures: SessionStore, version: number): (record: LedgerRec
     const call = tools.findIndex(tool => tool.changes.some(change => change.id === record.id));
     return call < 0 ? scope : `${scope}/c${call + 1}`;
   };
-}
-
-/** A commit's record, worked out from this store's recordings. `target` defaults to the
- * commit against its first parent; `made` says whether it is kept at commit time or only shown. */
-export function buildRecord(captures: SessionStore, version: number, project: string, commit: CommitInfo,
-  extra: { made: 'commit' | 'later' | 'now'; recorder?: string; target?: Target }): CommitRecord {
-  const target = extra.target ?? { parent: commit.parent, rev: commit.sha, until: Date.parse(commit.committedAt) };
-  const files = workFor(captures, version, project, target);
-  const record = toRecord(files, positioner(captures, version), id => captures.get(id).manifest.harness,
-    { commit, made: extra.made, madeAt: new Date().toISOString(), wisdomVersion: wisdomVersion(), recorder: extra.recorder });
-  // A record kept at commit time names the window its guide covers: since this person's
-  // previous commit on the branch, and each session's turns inside it.
-  if (extra.made !== 'now' && extra.recorder && record.sessions.length) {
-    const since = windowStart(project, extra.recorder, commit.parent);
-    record.window = { ...(since ? { since } : {}), until: commit.committedAt };
-    for (const session of record.sessions) {
-      const turns = windowTurns(captures, session.id, since ? Date.parse(since.at) : undefined, target.until, session.positions);
-      if (turns) session.turns = turns;
-    }
-  }
-  return record;
 }
 
 /** Has the session a step cites still got that exact change? Each step is checked on its own. */
@@ -734,7 +713,7 @@ function commitGlance(captures: SessionStore, version: number, ref: string, from
   const reader = { recorder, madeHere: committedHere(project, commit.sha), deleted };
   const lines = kept ? renderRecord(kept, version, stores, harnessOf, !readPolicy(project), reader)
     : linked?.length || carried.length ? [`commit ${commit.sha.slice(0, 12)} · ${commit.subject} · version ${version}`, 'no record of its own', `the commit's own diff: git show ${commit.sha.slice(0, 12)}`]
-    : renderRecord(buildRecord(captures, version, project, commit, { made: 'now' }), version, undefined, harnessOf, false, reader);
+    : renderRecord(attribute(captures, version, project, commit, { made: 'now' }), version, undefined, harnessOf, false, reader);
   // A link says where it came from; the records it leads to follow where its own leaves something
   // unexplained, else how to read them.
   if (kept && link) lines.push('', `${linkWords(link)}, from ${link.from.map(sha => sha.slice(0, 12)).join(', ')}${changeNote(project, commit.sha, link)}`,

@@ -4,9 +4,9 @@ import path from 'node:path';
 import { execSync } from 'node:child_process';
 import { draftFrom, writeShare, type Exported } from '../share/share.js';
 import { view } from '../read/views.js';
-import { agentWork, explainsAll, projectOf, type CommitRecord, type RecordGuide } from './commits.js';
-import { plainWritten } from './writer.js';
-import { problemSummary } from './plain.js';
+import { explainsAll, projectOf, type CommitRecord, type RecordGuide } from './commits.js';
+import { checkRecord } from '../commit-rules/check.js';
+import { passed, settleFinal, settleRecord, type Stored } from '../commit-rules/records.js';
 import { FETCHED_LINKS, FETCHED_RECORDS, FINAL_RECORDS, git, gitError, gitIdentity, gitText, listRefs, oldPolicyNote, readPolicy, recordIds, recordRef, recorderId, teamCommit, refExists,
   refSafe, remoteRef, sessionRef, trusted, type Policy } from './gitrefs.js';
 import { addedTo, carriedRecords, followLinks, linkRef, linkWords, loadLinks, readLink } from './links.js';
@@ -52,7 +52,7 @@ export function readDeleted(project: string): Deleted[] {
 // ---------- records: the remote's copies and this clone's own ----------
 
 /** A guide that passed its check. Once pushed it is final (policy 6.12): nothing replaces it. */
-export const passed = (guide: RecordGuide | undefined): boolean => !!guide && !guide.problems.length;
+export { passed };
 
 function recordAt(project: string, sha: string | undefined): CommitRecord | undefined {
   const bytes = sha ? commitData(project).records.at(sha) : undefined;
@@ -87,29 +87,29 @@ function bringRecords(project: string, fetch: () => void, commits?: Iterable<str
   const theirs = records.list('team');
   const ours = records.list('own');
   const changes: Parameters<typeof records.apply>[0] = [];
+  // Each version is read once, and only when the rules ask for it (commit-rules/records.ts).
+  const stored = (version: string | undefined): Stored | undefined => {
+    if (!version) return undefined;
+    let bytes: Buffer | undefined | null = null, record: CommitRecord | undefined | null = null;
+    return { version,
+      bytes: () => bytes === null ? (bytes = records.at(version)) : bytes,
+      record: () => record === null ? (record = recordAt(project, version)) : record };
+  };
   for (const commit of commits ?? [...theirs.keys()]) {
-    let their = theirs.get(commit);
-    if (!their) continue;
-    const final = finals.get(commit), seen = final ?? before.get(commit);
-    if (seen && seen !== their && passed(recordAt(project, seen)?.guide) && records.at(seen)?.equals(records.at(their) ?? Buffer.alloc(0)) === false) {
-      changes.push({ scope: 'team', commit, version: seen, old: their });
-      their = seen;
-    }
-    if (their !== final && passed(recordAt(project, their)?.guide)) changes.push({ scope: 'final', commit, version: their, old: final });
+    const theirVersion = theirs.get(commit);
+    if (!theirVersion) continue;
+    const final = finals.get(commit);
+    const settled = settleFinal(stored(final ?? before.get(commit)), stored(theirVersion)!, final);
+    const their = settled.stands.version;
+    if (settled.restore) changes.push({ scope: 'team', commit, version: their, old: theirVersion });
+    if (settled.final) changes.push({ scope: 'final', commit, version: their, old: final });
     const our = ours.get(commit);
-    if (our === their) continue;
-    if (!our) { changes.push({ scope: 'own', commit, version: their }); continue; }
-    const their_ = recordAt(project, their), our_ = recordAt(project, our);
-    const take = () => {
-      changes.push({ scope: 'own', commit, version: their, old: our });
-      if (our_?.guide && our_.guide.text !== their_?.guide?.text && !records.descends(our, their!)) lost.push(commit);
-    };
-    if (passed(their_?.guide) || records.descends(our, their)) take();
-    else if (records.descends(their, our)) continue;
-    else if (their_ && passed(our_?.guide)) {
-      const { guideMissing: _, ...rest } = their_;
-      changes.push({ scope: 'own', commit, old: our, version: records.write(JSON.stringify({ ...rest, guide: our_!.guide }, null, 2) + '\n', `wisdom record for ${commit}`, their) });
-    } else take();
+    const settle = settleRecord(stored(our), settled.stands, (a, b) => records.descends(a, b));
+    if (settle.do === 'keep') continue;
+    if (settle.do === 'take') {
+      changes.push({ scope: 'own', commit, version: their, ...(our ? { old: our } : {}) });
+      if (settle.guideLost) lost.push(commit);
+    } else changes.push({ scope: 'own', commit, old: our, version: records.write(JSON.stringify(settle.record, null, 2) + '\n', `wisdom record for ${commit}`, their) });
   }
   records.apply(changes);
 }
@@ -626,6 +626,8 @@ export function prCheck(cwd: string, range: string, remoteName?: string): { ok: 
   if (carried.some(id => !namedHere.has(id))) fetchAllRecords(cwd, remote, policy, refs);
   const lines: string[] = [];
   const checked: CheckedCommit[] = [];
+  const context = { remote, requireGuides: policy.requireGuides !== false,
+    sessionOnRemote: (recorder: string, id: string) => refs.has(remoteRef(policy.repoId, sessionRef(sessionKey(recorder, id)))) };
   let failed = 0;
   for (const sha of commits) {
     const subject = gitText(cwd, ['log', '-1', '--format=%s', sha]);
@@ -659,20 +661,11 @@ export function prCheck(cwd: string, range: string, remoteName?: string): { ok: 
     entry.recorded = true;
     let problems = 0;
     for (const text of texts) {
-      const record = JSON.parse(text) as CommitRecord;
-      const agent = agentWork(record);
-      const missing = record.sessions.filter(s => s.recorder && !refs.has(remoteRef(policy.repoId, sessionRef(sessionKey(s.recorder, s.id))))).map(s => s.id);
-      // The guide to write is the older commit's: the commit checked may have no agent work of its own.
-      const of = record.commit.sha === sha ? '' : `, in ${record.commit.sha.slice(0, 12)}, which it came from`;
-      const found = [
-        ...(agent && !record.guide && policy.requireGuides !== false ? [`agent work without a guide${record.guideMissing ? ` (${record.guideMissing})` : ''}${of}`] : []),
-        ...(agent && record.guide?.problems.length ? [`the guide did not pass its check: ${problemSummary(record.guide.problems)}${of}`] : []),
-        ...missing.map(id => `session ${id.slice(0, 8)} is not on ${remote}`),
-      ];
-      problems += found.length;
-      entry.problems.push(...found);
-      if (agent && record.guide && passed(record.guide)) (entry.guides ??= []).push(plainWritten(record.guide) ? 'plain' : 'model');
-      lines.push(`    ${found.length ? found.join(' · ') : [agent ? 'agent work' : 'no agent work recorded', record.guide ? `guide by ${record.guide.writer}` : '', `${record.sessions.length} sessions`].filter(Boolean).join(' · ')}`);
+      const found = checkRecord(JSON.parse(text) as CommitRecord, sha, context);
+      problems += found.problems.length;
+      entry.problems.push(...found.problems);
+      if (found.guide) (entry.guides ??= []).push(found.guide);
+      lines.push(found.line);
     }
     if (problems) failed++;
   }

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { buildRecord } from '../read/discovery.js';
+import { attribute } from '../commit-rules/attribution.js';
 import { ReadStore } from '../storage/readstore.js';
 import { startDetached } from '../service/client.js';
 import { agentWork, readCommit, type CommitRecord, type RecordGuide } from './commits.js';
@@ -168,7 +168,7 @@ export function recordCommit(dataDir: string, sha: string, options: { guide?: bo
     else {
       const commit = readCommit(project, sha);
       const made = Date.now() - Date.parse(commit.committedAt) > LATE_MS ? 'later' : 'commit';
-      record = buildRecord(store, store.database.revision, project, commit, { made, recorder: recorderId(dataDir) });
+      record = attribute(store, store.database.revision, project, commit, { made, recorder: recorderId(dataDir) });
       // Only team mode adds the link line; in local mode a line in the message was carried
       // from another commit (a squash), and names that one.
       if (policy) record.recordId = recordIds(project, sha)[0];

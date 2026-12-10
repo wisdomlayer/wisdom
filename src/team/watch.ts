@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { buildRecord } from '../read/discovery.js';
+import { attribute } from '../commit-rules/attribution.js';
 import { readCommit } from './commits.js';
 import { postCommitInstalled, retryJobs } from './githooks.js';
 import { gitDirs, gitText, readHead, recorderId, resolve } from './gitrefs.js';
@@ -69,7 +69,7 @@ export class CommitWatcher {
     if (me && committer !== me) return false;
     const commit = readCommit(project, sha);
     if (Date.parse(commit.committedAt) < this.since - 10 * 60_000) return false;
-    const record = buildRecord(this.captures, this.captures.database.revision, project, commit, { made: 'commit', recorder: recorderId(this.dataDir) });
+    const record = attribute(this.captures, this.captures.database.revision, project, commit, { made: 'commit', recorder: recorderId(this.dataDir) });
     // No recordId: without Wisdom's hooks no line of the message is this commit's own; one
     // there was carried from another commit (a squash), and names that one.
     records.put(sha, JSON.stringify(record, null, 2) + '\n', `wisdom record for ${sha}`);
