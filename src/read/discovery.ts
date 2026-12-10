@@ -1,4 +1,3 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import { forRecord, type CopyNote, type Lookup, type SessionStore, type SharedInfo, type SharedSession } from '../storage/store.js';
 import { ledgerSchema, type LedgerRecord, type LedgerRequest, type Manifest } from '../core/schema.js';
@@ -327,7 +326,7 @@ function glance(context: Context, from?: number): string {
   ];
   const reads = wisdomReads(context, records);
   if (reads.calls) lines.push(`read Wisdom · ${plural(reads.calls, 'call')} · ${plural(reads.chars, 'character')} returned, about ${number(Math.ceil(reads.chars / 4))} tokens`);
-  if (!fs.existsSync(ledger.dir)) lines.push('evidence folder missing: inputs, outputs and patches cannot be read');
+  if (!ledger.files.exists()) lines.push('evidence folder missing: inputs, outputs and patches cannot be read');
   // A kind that repeats three or more times is one line with its count, first and last.
   // Every gap stays a record; only the glance line is shared.
   const gaps = records.filter(r => r.type === 'gap');

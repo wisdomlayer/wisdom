@@ -6,6 +6,7 @@ import { preview } from '../core/schema.js';
 import { LedgerDatabase } from './database.js';
 import { adapter } from '../harnesses/index.js';
 import type { NativeEntry } from '../harnesses/types.js';
+import { FolderFiles, TRANSCRIPT, type SessionFiles } from './session-files.js';
 
 export const hash = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex');
 
@@ -36,8 +37,11 @@ export class Ledger {
   private sourceTurnId?: string;
   private sourceModel?: string;
   private gaps = new Set<string>();
+  /** Where every reader gets this session's files: payloads, transcript copy, subagents. */
+  readonly files: SessionFiles;
 
   constructor(readonly dir: string, public manifest: Manifest, readonly database: LedgerDatabase, create = false) {
+    this.files = new FolderFiles(dir);
     if (create) {
       fs.mkdirSync(path.join(dir, 'payloads'), { recursive: true });
       fs.writeFileSync(this.mirror, '', { flag: 'wx' });
@@ -131,17 +135,12 @@ export class Ledger {
 
   readPayload(ref: string): string {
     if (!/^[a-f0-9]{64}$/.test(ref)) throw new Error('Invalid payload reference');
-    return fs.readFileSync(path.join(this.dir, 'payloads', ref), 'utf8');
+    return this.files.read(`payloads/${ref}`).toString('utf8');
   }
 
   readSource(record: LedgerRecord): string {
     if (record.sourceOffset === undefined || record.sourceLength === undefined) return '';
-    const fd = fs.openSync(this.mirror, 'r');
-    try {
-      const bytes = Buffer.alloc(record.sourceLength);
-      fs.readSync(fd, bytes, 0, bytes.length, record.sourceOffset);
-      return bytes.toString('utf8');
-    } finally { fs.closeSync(fd); }
+    return this.files.range(TRANSCRIPT, record.sourceOffset, record.sourceLength).toString('utf8');
   }
 
   /** Lines of a found session's file that an older session wrote: they keep their bytes

@@ -8,10 +8,11 @@ import { randomUUID } from 'node:crypto';
 import { startDaemon, type Connection } from '../src/service/daemon.js';
 import { call } from '../src/service/client.js';
 import { draftFrom, writeShare, type Exported } from '../src/share/share.js';
-import { cutSegment, joinSegments, joinUpTo, markAt, Redactor, sourceFromExport, startState, turnEnds, type JoinedSession, type LogState,
+import { cutSegment, joinSegments, joinUpTo, markAt, Redactor, sourceFromExport, startState, turnEnds, writeJoined, type JoinedSession, type LogState,
   type SessionSource } from '../src/session-log/index.js';
 import type { LedgerRecord, Manifest } from '../src/core/schema.js';
 import { openSession, observeSession } from './session.js';
+import { FolderFiles } from '../src/storage/session-files.js';
 
 const openai = 'sk-proj-abcdefghijklmnopqrstuvwxyz123456';
 const line = (entry: unknown) => JSON.stringify(entry) + '\n';
@@ -61,10 +62,7 @@ async function recorded() {
 
 /** A joined chain as a session folder, read the way `wisdom share` reads one. */
 function asExported(joined: JoinedSession, dir: string): Exported {
-  for (const file of joined.files) {
-    fs.mkdirSync(path.dirname(path.join(dir, file.path)), { recursive: true });
-    fs.writeFileSync(path.join(dir, file.path), file.bytes);
-  }
+  writeJoined(joined, new FolderFiles(dir));
   return { readVersion: joined.version!, manifest: joined.manifest, records: joined.records, dir, files: joined.files.map(f => f.path), nativeBytes: joined.nativeBytes };
 }
 

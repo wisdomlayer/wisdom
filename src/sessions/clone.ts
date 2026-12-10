@@ -7,6 +7,7 @@ import { adapter, userHome } from '../harnesses/index.js';
 import { hookState, settingsFiles, type Place } from '../harnesses/launch.js';
 import { moveFolder } from '../harnesses/types.js';
 import { hash } from '../storage/ledger.js';
+import { FolderFiles, TRANSCRIPT } from '../storage/session-files.js';
 import { cloneNote } from '../core/paths.js';
 import type { CloneNote, Manifest } from '../core/schema.js';
 
@@ -78,7 +79,7 @@ export async function planClone(connection: Connection, dataDir: string, ref: st
     || await call(connection, '/resolve', { session: sessionId }).then(() => true, () => false);
   if (taken) throw new Error(`Session ID ${sessionId} is already in use, so nothing was cloned. Run the command again.`);
 
-  const text = fs.readFileSync(source.file).subarray(0, source.bytes).toString('utf8');
+  const text = new FolderFiles(path.dirname(source.file)).read(TRANSCRIPT).subarray(0, source.bytes).toString('utf8');
   const copy = cloneTranscript(manifest.harness, text, { from: manifest.sessionId, sessionId, fromFolder: manifest.workspaceRoot, toFolder: cwd });
   fs.mkdirSync(path.dirname(note), { recursive: true });
   const written: CloneNote = { from: manifest.captureId, fromHarness: manifest.harness, version: source.readVersion, turns: source.turns,

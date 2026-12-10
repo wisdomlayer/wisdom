@@ -1,9 +1,8 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import type { LedgerRecord, Manifest } from '../core/schema.js';
 import { hash } from '../storage/ledger.js';
 import { redactSecrets } from '../share/secrets.js';
 import type { Exported } from '../share/share.js';
+import { FolderFiles, TRANSCRIPT, type SessionFiles } from '../storage/session-files.js';
 
 /** A pushed session is one log that only grows (design policy 10.12, 11.11): a chain of
  * segments, each holding what the session added since the one before. A segment names the
@@ -119,7 +118,7 @@ export function cutSegment(source: SessionSource, state: LogState, upto = Infini
   let transcript: Segment['transcript'];
   const end = Math.max(state.transcript, ...records.map(record => (record.sourceOffset ?? 0) + (record.sourceLength ?? 0)));
   if (end > state.transcript) {
-    const bytes = source.read('native-session.jsonl')?.subarray(state.transcript, end);
+    const bytes = source.read(TRANSCRIPT)?.subarray(state.transcript, end);
     if (!bytes || bytes.length !== end - state.transcript) throw new Error(`The transcript copy of ${source.session.captureId} is shorter than its records say (${end} bytes).`);
     transcript = { offset: state.transcript, ...piece(bytes) };
     next.transcript = end;
@@ -157,12 +156,18 @@ export function cutSegment(source: SessionSource, state: LogState, upto = Infini
   return { segment, text, hash: id, state: next };
 }
 
-/** A session as the daemon's export view gives it, read from its folder. */
-export function sourceFromExport(exported: Exported, recorder?: string): SessionSource {
-  const { manifest, records, dir, readVersion } = exported;
-  const subagents = fs.existsSync(path.join(dir, 'subagents')) ? fs.readdirSync(path.join(dir, 'subagents')).map(name => `subagents/${name}`) : [];
-  return { session: { ...(recorder ? { recorder } : {}), captureId: manifest.captureId }, version: readVersion, manifest, records, subagents,
-    read: file => { const full = path.join(dir, file); return fs.existsSync(full) ? fs.readFileSync(full) : undefined; } };
+/** A session as the daemon's export view gives it, its files read where they are kept (its
+ * folder by default). */
+export function sourceFromExport(exported: Exported, recorder?: string, files: SessionFiles = new FolderFiles(exported.dir)): SessionSource {
+  const { manifest, records, readVersion } = exported;
+  return { session: { ...(recorder ? { recorder } : {}), captureId: manifest.captureId }, version: readVersion, manifest, records,
+    subagents: files.subagents(), read: file => files.has(file) ? files.read(file) : undefined };
+}
+
+/** Put a joined log's files into a session being built (a clone, an import, a log brought from
+ * the team): the writer side of the seam. Its records go to the session's database apart. */
+export function writeJoined(joined: JoinedSession, files: SessionFiles): void {
+  for (const file of joined.files) files.write(file.path, file.bytes);
 }
 
 /** A chain joined: what `exportCapture` gives for the session at the last segment taken. */
@@ -224,7 +229,7 @@ export function joinSegments(texts: string[], upto?: string): JoinedSession {
   const refs = [...new Set(records.flatMap(record => [record.dataRef, record.patchRef]).filter((ref): ref is string => !!ref))];
   const files = [
     ...refs.filter(ref => payloads.has(ref)).map(ref => ({ path: `payloads/${ref}`, bytes: payloads.get(ref)! })),
-    ...(nativeBytes ? [{ path: 'native-session.jsonl', bytes: Buffer.concat(transcript).subarray(0, nativeBytes) }] : []),
+    ...(nativeBytes ? [{ path: TRANSCRIPT, bytes: Buffer.concat(transcript).subarray(0, nativeBytes) }] : []),
     ...last!.subagents.files.filter(file => subagents.has(file)).map(file => ({ path: file, bytes: subagents.get(file)! })),
   ];
   return { session: session!, head: head!, ...(last!.version === undefined ? {} : { version: last!.version }), manifest: last!.manifest,

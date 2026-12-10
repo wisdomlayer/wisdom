@@ -1,5 +1,3 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import type { SessionStore } from '../storage/store.js';
 import { resolveCapture } from './discovery.js';
 import { sessionMarkdown } from './markdown.js';
@@ -8,6 +6,7 @@ import { EvidenceReader, evidenceVersion } from '../storage/evidence.js';
 import { conversation } from './conversation.js';
 import { stats } from './stats.js';
 import { estimateCost } from './prices.js';
+import { TRANSCRIPT } from '../storage/session-files.js';
 
 /** The dashboard's reads. It draws whole sessions, so it receives records as stored;
  * agents read through the ledger in discovery.ts instead.
@@ -49,13 +48,13 @@ function transcript(captures: SessionStore, ref: string) {
 function exportCapture(captures: SessionStore, ref: string) {
   const readVersion = captures.database.revision;
   const manifest = resolveCapture(captures, ref, readVersion);
-  const { dir } = captures.get(manifest.captureId);
+  const { dir, files: folder } = captures.get(manifest.captureId);
   const records = captures.database.records('capture_id=? AND revision<=?', [manifest.captureId, readVersion], 'ORDER BY seq');
   const payloads = [...new Set(records.flatMap(record => [record.dataRef, record.patchRef]).filter((ref): ref is string => !!ref))]
     .map(ref => `payloads/${ref}`);
-  const subagents = fs.existsSync(path.join(dir, 'subagents')) ? fs.readdirSync(path.join(dir, 'subagents')).map(name => `subagents/${name}`) : [];
+  const subagents = folder.subagents();
   const nativeBytes = Math.max(0, ...records.map(record => (record.sourceOffset ?? 0) + (record.sourceLength ?? 0)));
-  const files = [...payloads, ...(nativeBytes ? ['native-session.jsonl'] : []), ...subagents].filter(file => fs.existsSync(path.join(dir, file)));
+  const files = [...payloads, ...(nativeBytes ? [TRANSCRIPT] : []), ...subagents].filter(file => folder.has(file));
   return { readVersion, manifest, records, dir, files, nativeBytes };
 }
 

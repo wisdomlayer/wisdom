@@ -12,6 +12,7 @@ import { view } from '../read/views.js';
 import { names } from '../read/names.js';
 import { recorderIn } from '../team/gitrefs.js';
 import { loadFilters } from '../read-filters/load.js';
+import { FolderFiles, SESSION_FILE } from '../storage/session-files.js';
 
 // A shared file names its own sessions and files. Anything outside these shapes could write
 // outside the store's folder, so it is refused.
@@ -19,7 +20,6 @@ const safeId = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 /** A copy's folder: 16 hex characters of its share file's hash (for a share, of the file with a mark, so
  * one never shares a folder with a fetched copy of the same file). */
 const SHARE_ID = /^[a-f0-9]{16}$/;
-const safeFile =/^(?:payloads\/[a-f0-9]{64}|native-session\.jsonl|subagents\/[A-Za-z0-9][A-Za-z0-9._-]*\.jsonl)$/;
 
 interface StoreInfo { shareId: string; sourceName: string; importedAt: string; header: ShareFile['header'] }
 
@@ -257,7 +257,7 @@ export class SharedLibrary {
     const ids = new Set(share.manifests.map(manifest => manifest.captureId));
     for (const id of ids) if (!safeId.test(id)) throw new Error(`${file} names a session with an unsafe ID: ${JSON.stringify(id)}.`);
     for (const { captureId, path: name } of share.files) {
-      if (!ids.has(captureId) || !safeFile.test(name)) throw new Error(`${file} holds a file Wisdom will not write: ${JSON.stringify(`${captureId}/${name}`)}.`);
+      if (!ids.has(captureId) || !SESSION_FILE.test(name)) throw new Error(`${file} holds a file Wisdom will not write: ${JSON.stringify(`${captureId}/${name}`)}.`);
     }
     if (share.records.some(({ captureId, record }) => !ids.has(captureId) || record.captureId !== captureId)) throw new Error(`${file} holds records for a session it does not describe.`);
 
@@ -280,9 +280,7 @@ export class SharedLibrary {
     } finally { database.close(); }
     for (const { captureId, path: name, encoding, content } of share.files) {
       if (!kept.has(captureId)) continue;
-      const out = path.join(building, captureId, name);
-      fs.mkdirSync(path.dirname(out), { recursive: true });
-      fs.writeFileSync(out, encoding === 'utf8' ? content : Buffer.from(content, 'base64'));
+      new FolderFiles(path.join(building, captureId)).write(name, Buffer.from(content, encoding));
     }
     writeJson(path.join(building, 'info.json'), { shareId, sourceName: path.basename(file), importedAt: new Date().toISOString(), header: share.header } satisfies StoreInfo);
     fs.renameSync(building, target);
