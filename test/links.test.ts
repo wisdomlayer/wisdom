@@ -16,7 +16,7 @@ import { carriedRecords, followLinks, linkRef, ownLink, pairCommits, parseCommit
 import { installHooks, queueLinks, readOutbox, sendQueuedLinks } from '../src/team/githooks.js';
 import { prCheck, pushLinks } from '../src/team/team.js';
 import { relink, setSync, syncOn, syncSpecs, workflowText, writeWorkflow, workflowFile } from '../src/team/relink.js';
-import { githubApi, repositoryFromUrl } from '../src/team/github.js';
+import { githubApi, repositoryFromUrl } from '../src/git-host/github.js';
 import { setModel } from '../src/team/guides.js';
 import { wisdomVersion } from '../src/setup/doctor.js';
 import { startTeam, unattended } from '../src/setup/setup.js';

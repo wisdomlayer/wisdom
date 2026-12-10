@@ -13,7 +13,7 @@
  */
 import fs from 'node:fs';
 import { readPolicy } from './gitrefs.js';
-import { postCheckRun, type CheckRun } from './github.js';
+import { postCheckRun, type CheckRun } from '../git-host/index.js';
 import { fixes, guideWarnings, type CheckedCommit } from './team.js';
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;

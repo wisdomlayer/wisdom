@@ -9,7 +9,7 @@
  */
 import { git } from '../team/gitrefs.js';
 import { loadLinks } from '../team/links.js';
-import type { GitHubApi, IssueRef, PullDetail } from '../team/github.js';
+import type { GitHost, IssueRef, PullDetail } from '../git-host/index.js';
 
 export interface GitHubFacts {
   pulls: Map<number, PullDetail>;
@@ -30,7 +30,7 @@ export const PULL_LIMIT = 200;
 /** How far back the Pull requests tab lists closed ones (policy 5.40). */
 export const PULL_DAYS = 30;
 
-export async function gatherGitHub(api: GitHubApi, project: string, mainRef: string, limit = PULL_LIMIT, now = Date.now()): Promise<GitHubFacts> {
+export async function gatherGitHub(api: GitHost, project: string, mainRef: string, limit = PULL_LIMIT, now = Date.now()): Promise<GitHubFacts> {
   const facts: GitHubFacts = { pulls: new Map(), open: [], closed: [], issues: new Map(), loginBySha: new Map(), loginByEmail: new Map(), warnings: [] };
   const numbers: number[] = [];
   let line: string[] = [];

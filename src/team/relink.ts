@@ -3,7 +3,7 @@ import path from 'node:path';
 import { FETCHED_RECORDS, git, gitError, gitText, patchId, topLevel, type Policy } from './gitrefs.js';
 import { commitData } from '../commit-data/index.js';
 import { pairCommits, parseCommitMap, readLink, writeLink, type CommitLink } from './links.js';
-import { githubApi, type GitHubApi, type PullRequest } from './github.js';
+import { gitHost, type GitHost, type PullRequest } from '../git-host/index.js';
 import { FETCHED, fetchAllRecords, fetchRecordsOf, policyOrThrow, sessionKey, teamIndex } from './team.js';
 import type { TeamIndex } from './team-store/index.js';
 import type { CommitRecord } from './commits.js';
@@ -94,7 +94,7 @@ function copyFromFork(project: string, remote: string, policy: Policy, refs: Tea
 
 /** Ask GitHub about the commits nobody linked, and link those a merged pull request made.
  * Returns the commits it linked. */
-async function linkPullRequests(project: string, remote: string, policy: Policy, refs: TeamIndex, api: GitHubApi, open: string[], write: (link: Omit<CommitLink, 'kind' | 'version' | 'writtenAt' | 'writer'>) => void, lines: string[]): Promise<Set<string>> {
+async function linkPullRequests(project: string, remote: string, policy: Policy, refs: TeamIndex, api: GitHost, open: string[], write: (link: Omit<CommitLink, 'kind' | 'version' | 'writtenAt' | 'writer'>) => void, lines: string[]): Promise<Set<string>> {
   const linked = new Set<string>();
   const byPull = new Map<number, { pull: PullRequest; mains: string[] }>();
   for (const sha of open) {
@@ -169,7 +169,7 @@ export async function relink(cwd: string, options: { range?: string; commitMap?:
     lines.push(`${commits.length} commit${commits.length === 1 ? '' : 's'} in ${options.range}, ${open.length} with neither a record nor a link`);
     let left = open;
     if (open.length) {
-      const api = githubApi(project, remote, env);
+      const api = gitHost(project, remote, env);
       if (api) {
         const done = await linkPullRequests(project, remote, policy, listed, api, open, write, lines);
         left = open.filter(sha => !done.has(sha));

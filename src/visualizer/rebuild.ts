@@ -4,7 +4,7 @@
  * that build now (the CI file has `workflow_dispatch` for this); otherwise say when they go.
  */
 import { gitText } from '../team/gitrefs.js';
-import { repositoryFromUrl } from '../team/github.js';
+import { repositoryFromUrl } from '../git-host/index.js';
 import { readDeployState, type Run } from './deploy.js';
 
 /** The workflow file `wisdom commits deploy` writes in a team's repository. */

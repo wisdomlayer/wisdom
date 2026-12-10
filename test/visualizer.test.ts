@@ -7,7 +7,7 @@ import { commitFiles, git, gitText, recordRef, setRef } from '../src/team/gitref
 import type { CommitRecord } from '../src/team/commits.js';
 import { writeLink } from '../src/team/links.js';
 import http from 'node:http';
-import { githubApi } from '../src/team/github.js';
+import { githubApi } from '../src/git-host/github.js';
 import { buildData, writeData, type BuildInput } from '../src/visualizer/build.js';
 import { evidence, fixture, input } from './visualizer-fixture.js';
 import { gatherGitHub } from '../src/visualizer/github.js';

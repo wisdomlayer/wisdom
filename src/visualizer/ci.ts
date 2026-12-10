@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { listRefs, refExists, topLevel } from '../team/gitrefs.js';
 import { bringEverything, policyOrThrow, teamIndex } from '../team/team.js';
 import { defaultBranch } from '../team/relink.js';
-import { githubApi } from '../team/github.js';
+import { gitHost } from '../git-host/index.js';
 import { buildData, writeData } from './build.js';
 import { remoteSessions, storeEvidence } from './evidence.js';
 import { gatherGitHub } from './github.js';
@@ -55,7 +55,7 @@ export async function buildTeam(cwd: string, options: { out?: string; public?: b
 
   // 2. GitHub's facts, when this is a GitHub repository. Without them titles come from merge
   // messages and names from git: the build never fails for want of them.
-  const api = githubApi(project, remote, env);
+  const api = gitHost(project, remote, env);
   let github;
   if (api) {
     try {

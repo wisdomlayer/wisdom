@@ -121,7 +121,7 @@ export async function gate(request: GateRequest, config: GateConfig, secrets: Ga
 }
 
 /** Whether this token's person may read the repository: GitHub's own answer, or unknown. */
-async function mayRead(ask: typeof fetch, api: string, repo: string, token: string): Promise<'yes' | 'no' | 'unknown'> {
+export async function mayRead(ask: typeof fetch, api: string, repo: string, token: string): Promise<'yes' | 'no' | 'unknown'> {
   try {
     const response = await ask(`${api}/repos/${repo}`, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'wisdom-commits' } });
     if (response.status === 200) { const body = await response.json() as { permissions?: { pull?: boolean } }; return body.permissions?.pull === true ? 'yes' : 'no'; }
