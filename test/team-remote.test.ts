@@ -119,7 +119,7 @@ async function scenario(store: 'git' | 'memory') {
     const kept2 = recordCommit(alice.data, sha2);
     const bobs = commitData(bob.dir).records;
     const bobVersion = bobs.write(JSON.stringify({ ...kept2, guide: undefined, madeAt: '2026-12-10T00:00:00Z', recorder: 'bob' }, null, 2) + '\n', 'bob\'s record');
-    before = () => teamRemote(bob.dir, parse(fs.readFileSync(file, 'utf8'))).send([{ kind: 'record', id: sha2, version: bobVersion }]);
+    before = async () => (await teamRemote(bob.dir, parse(fs.readFileSync(file, 'utf8')))).send([{ kind: 'record', id: sha2, version: bobVersion }]);
     const raced = await call(daemon.connection, '/team', { action: 'push' });
     const race2 = { records: raced.records, refused, standing: commitData(alice.dir).records.version('own', sha2) === bobVersion };
 

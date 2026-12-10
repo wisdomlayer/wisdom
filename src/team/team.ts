@@ -37,7 +37,7 @@ export function policyOrThrow(project: string): Policy {
 
 /** The team's store for this repository (team-store/), and what it holds now. */
 export async function teamIndex(project: string, policy: Policy, remoteName?: string): Promise<{ remote: TeamRemote; index: TeamIndex }> {
-  const remote = teamRemote(project, policy, remoteName);
+  const remote = await teamRemote(project, policy, remoteName);
   return { remote, index: await remote.index() };
 }
 

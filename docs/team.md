@@ -267,7 +267,7 @@ guides:
 | --- | --- | --- |
 | `repoId` | made when team mode starts | Names this repository's refs on the remote, so one session repository can serve several. |
 | `remote` | `origin` | Where sessions and records go. |
-| `store` | `git` | Where the team's sessions, records and links live. `git`: hidden refs in `remote`, as described here. Another store needs the Wisdom enterprise package; this version refuses one by name. |
+| `store` | `git` | Where the team's sessions, records and links live. `git`: hidden refs in `remote`, as described here. Another store comes from the Wisdom enterprise package (`@wisdomlayer/enterprise`), installed globally beside Wisdom: every Wisdom process that needs it (the git hooks, team commands, the CI check) finds it there. Without it, the store is refused by name: a push still sends the code and says what is missing, and `wisdom doctor` shows it as a problem. `git` never loads the package and cannot be replaced by it. |
 | `identity` | `true` | Each pushed session names its recorder's git name and email, labelled "git config": git does not verify it. |
 | `requireGuides` | `true` | The CI check fails a commit with agent work and no guide. A guide that failed its check fails either way. |
 | `retentionDays` | none | `wisdom team prune` removes pushed sessions older than this. |

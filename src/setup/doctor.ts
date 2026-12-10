@@ -9,6 +9,7 @@ import { hookCommand, hookState, resolveCommand, skillState, type Command, type 
 import { hookEvents, inspectHooks, requireTrustedHooks } from '../harnesses/codex/launch.js';
 import { piCommand } from '../harnesses/pi/launch.js';
 import { gitText, oldPolicyNote, POLICY_FILE, policyCommands, readPolicy, trusted, type Policy } from '../team/gitrefs.js';
+import { ENTERPRISE, findStore } from '../team/team-store/index.js';
 import { hookLoss, hookStates } from '../team/hookfiles.js';
 import { plain, type Paint } from '../core/style.js';
 
@@ -88,13 +89,13 @@ export async function diagnose(dataDir: string, bins: { claude?: string; codex?:
     }
     catch (error) { checks.push({ level: 'problem', name: 'Settings', detail: `${error instanceof Error ? error.message : error}. Until it is fixed, Wisdom uses its defaults.`, fix: `edit ${SETTINGS_FILE}` }); }
   }
-  checks.push(...teamChecks(project, dataDir, settings));
+  checks.push(...await teamChecks(project, dataDir, settings));
   return checks;
 }
 
 /** Team mode: the old team file nobody reads, git hooks missing or not working, commands not trusted here, and guide settings in
  * the person's own file that team mode ignores. Nothing at all in a local repository. */
-function teamChecks(project: string, dataDir: string, settings: ReturnType<typeof settingsOrDefaults>): Check[] {
+async function teamChecks(project: string, dataDir: string, settings: ReturnType<typeof settingsOrDefaults>): Promise<Check[]> {
   let policy: Policy | undefined;
   try { policy = readPolicy(project); }
   catch (error) { return [{ level: 'problem', name: 'Team', detail: `${error instanceof Error ? error.message : error}. Until it is fixed, team commands stop here.`, fix: `edit ${POLICY_FILE}` }]; }
@@ -107,6 +108,13 @@ function teamChecks(project: string, dataDir: string, settings: ReturnType<typeo
   checks.push(waiting.length
     ? { level: 'problem', name: 'Team', detail: `${POLICY_FILE} runs ${waiting.map(command => `\`${command}\``).join(' and ')} here, not trusted yet, so ${policy.check && waiting.includes(policy.check) ? 'your sessions are not pushed' : 'your guides are not written'} until you read and trust ${waiting.length === 1 ? 'it' : 'them'}`, fix: 'wisdom team trust' }
     : { level: 'ok', name: 'Team', detail: `team mode, ${POLICY_FILE} reads correctly${policyCommands(policy).length ? ', its commands are trusted here' : ''}` });
+  // A store other than git comes from the enterprise package; say whether it is here (policy 11.11).
+  if (policy.store && policy.store !== 'git') {
+    const found = await findStore(policy.store);
+    checks.push('missing' in found
+      ? { level: 'problem', name: 'Team', detail: `${found.missing} Until it is installed, nothing reaches the team.`, fix: `npm install -g ${ENTERPRISE}` }
+      : { level: 'ok', name: 'Team', detail: `the team's data goes to store: ${policy.store}, from ${found.from}` });
+  }
   checks.push(...gitHooksCheck(project, dataDir));
   const ignored = (['model', 'turns', 'timeoutSeconds', 'extra'] as const).filter(key => settings.guides?.[key] !== undefined);
   if (ignored.length) checks.push({ level: 'note', name: 'Team', detail: `team mode: guides.${ignored.join(', guides.')} in ${SETTINGS_FILE} ${ignored.length === 1 ? 'is' : 'are'} ignored; guides are written as ${POLICY_FILE} says, the same for everyone` });

@@ -27,10 +27,10 @@ function clones(): { root: string; a: string; b: string; origin: string } {
   return { root, a: clone('a'), b: clone('b'), origin };
 }
 
-test('team store: a store this version does not have is refused by name; git is the default', () => {
-  assert.throws(() => teamRemote('.', { ...policy, store: 's3' }), /names store: s3, which needs the Wisdom enterprise package/);
-  assert.equal(teamRemote('.', policy).name, 'origin');
-  assert.equal(teamRemote('.', { ...policy, remote: 'team' }, 'other').name, 'other');
+test('team store: a store this version does not have is refused by name; git is the default', async () => {
+  await assert.rejects(teamRemote('.', { ...policy, store: 's3' }), /names store: s3, which needs the Wisdom enterprise package/);
+  assert.equal((await teamRemote('.', policy)).name, 'origin');
+  assert.equal((await teamRemote('.', { ...policy, remote: 'team' }, 'other')).name, 'other');
 });
 
 test('team store: the team file\'s store is checked', { skip: !hasGit }, () => {
@@ -51,12 +51,12 @@ test('team store (git): send, index and bring move items between clones on the r
     const record = one.records.put(c, '{"r":1}\n', 'record');
     const session = one.sessions.write({ 'session.wisdom-share': Buffer.from('x'), 'meta.json': '{}\n' }, 'session');
     const deleted = one.deletions.write('[]\n', 'deleted');
-    const remoteA = teamRemote(a, policy);
+    const remoteA = await teamRemote(a, policy);
     await remoteA.send([{ kind: 'record', id: c, version: record }, { kind: 'session', id: 'rec/s1', version: session }, { kind: 'deleted', id: '', version: deleted }]);
     assert.equal(gitText(origin, ['rev-parse', `refs/wisdom/store-test-1/records/${c}`]), record);
     assert.equal(gitText(origin, ['rev-parse', 'refs/wisdom/store-test-1/sessions/rec/s1']), session);
 
-    const remoteB = teamRemote(b, policy);
+    const remoteB = await teamRemote(b, policy);
     const index = await remoteB.index();
     assert.equal(index.size, 3);
     assert.deepEqual(index.ids('session'), ['rec/s1']);
@@ -79,6 +79,6 @@ test('team store (git): send, index and bring move items between clones on the r
     const unrelated = two.records.write('{"r":2}\n', 'unrelated');
     await assert.rejects(remoteB.send([{ kind: 'record', id: c, version: unrelated }]), (error: unknown) => error instanceof SendFailed && /rejected|failed to push/.test(error.reason));
     // An unreachable remote says how to name another.
-    await assert.rejects(teamRemote(b, policy, 'nowhere').index(), /Cannot reach the remote "nowhere".*Name another with --remote/);
+    await assert.rejects((await teamRemote(b, policy, 'nowhere')).index(), /Cannot reach the remote "nowhere".*Name another with --remote/);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
