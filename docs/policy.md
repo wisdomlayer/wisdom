@@ -153,5 +153,11 @@ Every harness is an adapter; none is central.
 - A subagent that fails or is cut off before its stop event has no transcript copy, token
   usage or report, and no gap marks this yet; this breaks rule 1.4 and is the next fix. No
   success or failure is recorded for a subagent as a whole.
+- Read filters (`filter`, `raw`, 0.10) were added before the measurement rule 1 asks for. What
+  is known: on this repository's own sessions `test-failures` shortened 7 of 52 turns with shell
+  runs, about 1% of their text, as agents here already trim test output. Whether agents answer
+  as well with it, on recorded sessions with known answers, is not measured yet. Filters are off
+  unless asked for, labelled where they cut, and `--raw` always reads whole, so an unmeasured
+  filter cannot change a default read.
 - The ceiling is measured in characters, not tokens; code and JSON can use more tokens
   per character than prose.
