@@ -151,7 +151,8 @@ Every harness is an adapter; none is central.
   bypass hooks, other processes' edits). Harnesses built with partners can close more of
   this gap.
 - A subagent that fails or is cut off before its stop event has no transcript copy, token
-  usage or report, and no gap marks this yet; this breaks rule 1.4 and is the next fix. No
+  usage or report, and no gap marks this yet; this breaks rule 1.4
+  ([#51](https://github.com/wisdomlayer/wisdom/issues/51)). No
   success or failure is recorded for a subagent as a whole.
 - Read filters (`filter`, `raw`, 0.10) were added before the measurement rule 1 asks for. What
   is known: on this repository's own sessions `test-failures` shortened 7 of 52 turns with shell
