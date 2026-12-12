@@ -111,8 +111,10 @@ async function teamChecks(project: string, dataDir: string, settings: ReturnType
   // A store other than git comes from the enterprise package; say whether it is here (policy 11.11).
   if (policy.store && policy.store !== 'git') {
     const found = await findStore(policy.store);
+    const until = { 'not-installed': 'Until it is installed', 'not-offered': 'Until the package has that store or the team file names another', broken: 'Until it loads' };
     checks.push('missing' in found
-      ? { level: 'problem', name: 'Team', detail: `${found.missing} Until it is installed, nothing reaches the team.`, fix: `npm install -g ${ENTERPRISE}` }
+      ? { level: 'problem', name: 'Team', detail: `${found.missing.message} ${until[found.missing.why]}, nothing reaches the team.`,
+        fix: found.missing.why === 'not-offered' ? `npm install -g ${ENTERPRISE}@latest, or edit ${POLICY_FILE}` : `npm install -g ${ENTERPRISE}` }
       : { level: 'ok', name: 'Team', detail: `the team's data goes to store: ${policy.store}, from ${found.from}` });
   }
   checks.push(...gitHooksCheck(project, dataDir));

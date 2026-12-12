@@ -6,7 +6,7 @@
 import type { Policy } from '../gitrefs.js';
 import { commitData } from '../../commit-data/index.js';
 import { gitRemote } from './git-remote.js';
-import { SendFailed, type TeamRemote } from './types.js';
+import { SendFailed, StoreMissing, type TeamRemote } from './types.js';
 export * from './types.js';
 
 /** What Wisdom hands a store it did not build, so the store needs none of Wisdom's own files:
@@ -52,24 +52,24 @@ const notOffered = (store: string, offers: Map<string, StoreMaker>) =>
   `wisdom-team.yaml names store: ${store}, which the installed Wisdom enterprise package does not have (it has: ${[...offers.keys()].join(', ') || 'no stores'}).`;
 
 /** The maker of a store a team file names, or why there is none. */
-async function maker(store: string): Promise<{ make: StoreMaker; from: string } | { missing: string }> {
+async function maker(store: string): Promise<{ make: StoreMaker; from: string } | { missing: StoreMissing }> {
   const here = stores.get(store);
   if (here) return { make: here, from: store === 'git' ? 'built in' : 'registered' };
   const pkg = await enterprise();
-  if (!pkg) return { missing: notInstalled(store) };
-  if ('error' in pkg) return { missing: pkg.error };
+  if (!pkg) return { missing: new StoreMissing(notInstalled(store), 'not-installed') };
+  if ('error' in pkg) return { missing: new StoreMissing(pkg.error, 'broken') };
   const make = pkg.stores.get(store);
-  return make ? { make, from: ENTERPRISE } : { missing: notOffered(store, pkg.stores) };
+  return make ? { make, from: ENTERPRISE } : { missing: new StoreMissing(notOffered(store, pkg.stores), 'not-offered') };
 }
 
 /** Where the store a team file names comes from, without making it (wisdom doctor). */
-export async function findStore(store: string): Promise<{ from: string } | { missing: string }> {
+export async function findStore(store: string): Promise<{ from: string } | { missing: StoreMissing }> {
   const found = await maker(store);
   return 'missing' in found ? found : { from: found.from };
 }
 
 export async function teamRemote(project: string, policy: Policy, remoteName?: string): Promise<TeamRemote> {
   const found = await maker(policy.store ?? 'git');
-  if ('missing' in found) throw new Error(found.missing);
+  if ('missing' in found) throw found.missing;
   return found.make(project, policy, remoteName, KIT);
 }

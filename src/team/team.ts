@@ -329,7 +329,9 @@ function redactRecord(project: string, ref: string, remoteSha: string | undefine
 
 export interface PushResult { remote: string;
   /** `heldBack`: the short cause, when the session was not pushed and Wisdom retries it at the next push. */
-  sessions: { id: string; state: string; heldBack?: string }[]; records: number; missing: string[];
+  sessions: { id: string; state: string; heldBack?: string }[];
+  /** Session versions the store took at this push. */
+  sessionsSent: number; records: number; missing: string[];
   /** Commits whose guide written here gave way to a final one on the remote, and those whose
    * record on the remote was changed after its guide was final: neither is pushed over. */
   lost: string[]; changed: string[];
@@ -383,8 +385,11 @@ export async function push(captures: SessionStore, dataDir: string, remoteName?:
     const version = sessionVersion(captures, project, dataDir, policy, id);
     if (!version.sha) { sessions.push({ id, state: `not pushed: ${version.note}`, heldBack: version.note }); continue; }
     const item: TeamItem = { kind: 'session', id: sessionKey(me, id) };
-    if (refs.get(item) !== version.sha) put.push({ ...item, version: version.sha });
-    sessions.push({ id, state: [version.changed ? 'new version' : 'unchanged', version.note].filter(Boolean).join(', ') });
+    // The team's store may lack a version this clone already had (a store just switched to): it goes too.
+    const sending = refs.get(item) !== version.sha;
+    if (sending) put.push({ ...item, version: version.sha });
+    const state = version.changed ? 'new version' : sending ? 'sent, unchanged here' : 'unchanged';
+    sessions.push({ id, state: [state, version.note].filter(Boolean).join(', ') });
   }
   if (put.length) {
     try { await store.send(put); }
@@ -423,7 +428,7 @@ export async function push(captures: SessionStore, dataDir: string, remoteName?:
   const after = await store.index();
   const missing = [...new Set(records.flatMap(({ record }) => record.sessions.map(s => sessionKey(s.recorder ?? me, s.id))))]
     .filter(key => !after.has({ kind: 'session', id: key }));
-  return { remote, sessions, records: sent, missing, lost: [...new Set(lost)], changed: [...changed], recordRedactions, links: linksFailed ? 0 : links.length, ...(linksFailed ? { linksFailed } : {}) };
+  return { remote, sessions, sessionsSent: put.length, records: sent, missing, lost: [...new Set(lost)], changed: [...changed], recordRedactions, links: linksFailed ? 0 : links.length, ...(linksFailed ? { linksFailed } : {}) };
 }
 
 interface Imports { [key: string]: { commit: string; shareId: string } }

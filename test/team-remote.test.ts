@@ -91,6 +91,12 @@ async function scenario(store: 'git' | 'memory') {
 
     // 1. The push: the session, then the record that names it.
     const pushed = await call(daemon.connection, '/team', { action: 'push' });
+    // 1b. Pushing again sends nothing. Then a store without the session its record names (as one
+    // just switched to is): the next push sends it again, though nothing changed here, and counts it.
+    const again = await call(daemon.connection, '/team', { action: 'push' });
+    await (await teamRemote(alice.dir, parse(fs.readFileSync(file, 'utf8')))).send([], [{ kind: 'session', id: key }]);
+    const refilled = await call(daemon.connection, '/team', { action: 'push' });
+    const sessionsOf = (result: { sessions: { state: string }[]; sessionsSent: number }) => ({ states: result.sessions.map(s => s.state), sent: result.sessionsSent });
 
     // 2. Bob clones the code and fetches the team's: Alice's session comes, read through the commit.
     const bob = person(root, 'bob', origin, true);
@@ -132,6 +138,7 @@ async function scenario(store: 'git' | 'memory') {
     return {
       outcome: {
         pushed: { records: pushed.records, sessions: pushed.sessions.map((s: { state: string }) => s.state), missing: pushed.missing, links: pushed.links },
+        again: sessionsOf(again), refilled: sessionsOf(refilled), pushedSent: pushed.sessionsSent,
         fetched: { imported: fetched.imported.map(name), records: fetched.records },
         read: { names: read.includes('alice-se'), says: /not recorded/.test(read) },
         check: { ok: check.ok, text: name(check.text) },
@@ -155,6 +162,9 @@ test('the same team, on the git remote and on a store that is not git: the same 
   const o = git.outcome;
   assert.equal(o.pushed.records, 1);
   assert.deepEqual(o.pushed.sessions, ['new version']);
+  assert.equal(o.pushedSent, 1);
+  assert.deepEqual(o.again, { states: [], sent: 0 });
+  assert.deepEqual(o.refilled, { states: ['sent, unchanged here'], sent: 1 });
   assert.deepEqual(o.pushed.missing, []);
   assert.deepEqual(o.fetched.imported, ['<me>/alice-session-1']);
   assert.deepEqual(o.read, { names: true, says: false });

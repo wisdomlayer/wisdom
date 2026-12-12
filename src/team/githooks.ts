@@ -15,6 +15,7 @@ import { plainWritten } from './writer.js';
 import { problemSummary, writtenBy } from './plain.js';
 import { bring, finalGuide, passed, push, pushHistory, pushLinks, teamIndex, type PushResult } from './team.js';
 import { parseRewrites, writeLink } from './links.js';
+import { StoreMissing } from './team-store/index.js';
 
 export { HOOKS, hooksDir, hooksInstalled, hookStates, installHooks, LOCAL_HOOKS, postCommitInstalled, removeHooks } from './hookfiles.js';
 
@@ -423,12 +424,13 @@ export async function runGitHook(name: string, args: string[], dataDir: string, 
           // The push stopped part way (the remote could not be reached, or refused the sessions).
           // Links go first, so they may be there already; one quick try says, and any still
           // waiting go to the outbox, retried in the background.
-          if (commitData(project).links.list('own').size) {
+          // A store that is not here took nothing; retrying cannot help until it is installed.
+          if (!(error instanceof StoreMissing) && commitData(project).links.list('own').size) {
             try { await pushLinks(project, remote, tips); } catch (linkError) { queueLinks(dataDir, linkError instanceof Error ? linkError.message : String(linkError), tips); }
           }
           throw error;
         }
-        log(`Wisdom: ${result.records} commit record${result.records === 1 ? '' : 's'}${result.links ? `, ${result.links} commit link${result.links === 1 ? '' : 's'}` : ''} and ${result.sessions.filter(s => s.state.startsWith('new')).length} session version(s) sent to ${result.remote}.`
+        log(`Wisdom: ${result.records} commit record${result.records === 1 ? '' : 's'}${result.links ? `, ${result.links} commit link${result.links === 1 ? '' : 's'}` : ''} and ${result.sessionsSent} session version(s) sent to ${result.remote}.`
           + (result.recordRedactions ? ` ${result.recordRedactions} possible secret${result.recordRedactions === 1 ? '' : 's'} redacted in the records first.` : '')
           + (result.missing.length ? ` Not on the remote, so reviewers cannot open them: ${result.missing.join(', ')}` : ''));
         for (const line of pushNotes(result)) log(`Wisdom: ${line}`);
@@ -441,6 +443,6 @@ export async function runGitHook(name: string, args: string[], dataDir: string, 
       } finally { store.close(); }
     }
   } catch (error) {
-    log(`Wisdom could not run its ${name} hook: ${error instanceof Error ? error.message : error}. Your ${name.startsWith('pre-push') ? 'push' : 'commit'} is not affected.`);
+    log(`Wisdom could not run its ${name} hook: ${String(error instanceof Error ? error.message : error).replace(/\.$/, '')}. Your ${name.startsWith('pre-push') ? 'push' : 'commit'} is not affected.`);
   }
 }

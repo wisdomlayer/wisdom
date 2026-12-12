@@ -17,6 +17,7 @@ import { call } from '../src/service/client.js';
 import { recorderId, writePolicy } from '../src/team/gitrefs.js';
 import { installHooks } from '../src/team/hookfiles.js';
 import { recordCommit } from '../src/team/githooks.js';
+import { writeLink } from '../src/team/links.js';
 import { findStore, teamRemote } from '../src/team/team-store/index.js';
 import { diagnose } from '../src/setup/doctor.js';
 import { observeSession, openSession } from './session.js';
@@ -166,7 +167,7 @@ test('team store from the enterprise package: a real git push sends through it f
     const ask = (store: string) => {
       const marks = path.join(root, `ask-${store}`);
       const script = `import('${pathToFileURL(path.join(path.dirname(installed.bin), 'team', 'team-store', 'index.js')).href}').then(async m => {
-        const found = await m.findStore('${store}'); const remote = '${store}' === 'git' ? (await m.teamRemote('.', { version: 1, repoId: 'x' })).name : undefined;
+        const found = await m.findStore('${store}'); if (found.missing) found.missing = { message: found.missing.message, why: found.missing.why }; const remote = '${store}' === 'git' ? (await m.teamRemote('.', { version: 1, repoId: 'x' })).name : undefined;
         process.stdout.write(JSON.stringify({ found, remote }));
       });`;
       const out = execFileSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', windowsHide: true, env: { ...process.env, WISDOM_TEST_STORE: marks } });
@@ -175,17 +176,24 @@ test('team store from the enterprise package: a real git push sends through it f
     assert.deepEqual(ask('git'), { found: { from: 'built in' }, remote: 'origin', loaded: false });
     const other = ask('bucket');
     assert.equal(other.loaded, true);
-    assert.match(other.found.missing, /names store: bucket, which the installed Wisdom enterprise package does not have \(it has: folder\)/);
+    assert.match(other.found.missing.message, /names store: bucket, which the installed Wisdom enterprise package does not have \(it has: folder\)/);
+    assert.equal(other.found.missing.why, 'not-offered');
     assert.deepEqual(ask('folder').found, { from: '@wisdomlayer/enterprise' });
 
     // 2. Without the package: the code still goes, and the hook says what is missing.
     fs.rmSync(installed.enterprise, { recursive: true });
     fs.writeFileSync(path.join(alice.dir, 'a.ts'), 'one\nTWO\nthree\n');
     alice.git('commit', '-q', '-am', 'three');
+    const three = alice.git('rev-parse', 'HEAD');
+    alice.git('commit', '-q', '--amend', '-m', 'three, amended');
+    // A link waiting to go, as post-rewrite would have kept it.
+    writeLink(alice.dir, { commit: alice.git('rev-parse', 'HEAD'), from: [three], how: 'amend', basis: 'git', writer: recorderId(alice.data) });
     recordCommit(alice.data, alice.git('rev-parse', 'HEAD'));
     const without = push();
     assert.equal(without.status, 0, without.stderr);
-    assert.match(without.stderr, /names store: folder, which needs the Wisdom enterprise package.*Your push is not affected/s);
+    assert.match(without.stderr, /names store: folder, which needs the Wisdom enterprise package\. This version keeps the team's data in its git remote \(store: git\)\. Your push is not affected/);
+    // Nothing was tried, so nothing waits in the outbox: it would only retry what cannot go.
+    assert.equal(fs.existsSync(path.join(alice.data, 'links-outbox.json')), false);
     assert.equal(alice.git('rev-parse', 'HEAD'), alice.git('ls-remote', 'origin', 'refs/heads/main').split('\t')[0]);
     assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(storeDir, 'items.json'), 'utf8'))).length, 2, 'nothing more reached the store');
 
@@ -205,5 +213,5 @@ test('team store: with no enterprise package, git still answers and any other st
   assert.equal((await teamRemote('.', { version: 1, repoId: 'x', store: 'git' })).name, 'origin');
   assert.deepEqual(await findStore('git'), { from: 'built in' });
   const missing = await findStore('folder');
-  assert.ok('missing' in missing && /needs the Wisdom enterprise package/.test(missing.missing));
+  assert.ok('missing' in missing && /needs the Wisdom enterprise package/.test(missing.missing.message) && missing.missing.why === 'not-installed');
 });
