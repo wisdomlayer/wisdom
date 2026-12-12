@@ -1,6 +1,6 @@
 {
   "name": "@wisdomlayer/wisdom",
-  "version": "0.8.1",
+  "version": "0.10.0",
   "description": "A local evidence ledger for coding-agent sessions (Claude Code, Codex, Pi), with a live dashboard and two ways to read: glance and open",
   "license": "Apache-2.0",
   "type": "module",
