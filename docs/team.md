@@ -16,8 +16,8 @@ Everything stays on your machine.
 
 | Guide | How | Model | Stored |
 | --- | --- | --- | --- |
-| **Plain guide** | Always: `wisdom glance --commit <commit>` builds it from the commit's record when you read it, citing the step that made each piece and quoting what was asked in that turn. The same record gives the same text | None | Never: it is built each time |
-| **Model guide, on request** | `wisdom guide <commit> --model`: a model writes it now, from the window kept in the commit's record (your previous commit on the branch up to this one), the same writer and check as team mode | Claude Haiku 5.5 through your Claude Code | In the commit's record, `refs/wisdom/records/<commit>`, in your own `.git` |
+| **Plain guide** | Always: `wisdom glance --commit <commit>` builds it from the commit's record when you read it, naming each session behind it and its last point, where to start reading back. The same record gives the same text | None | Never: it is built each time |
+| **Model guide, on request** | `wisdom guide <commit> --model`: a model writes it now, reading each session back from the commit's last point in it, the same writer and check as team mode | Claude Haiku 5.5 through your Claude Code | In the commit's record, `refs/wisdom/records/<commit>`, in your own `.git` |
 | **Model guide after each commit** | Opt-in: `wisdom guide model on` installs one git hook, `post-commit`, in `.git/hooks`; `wisdom guide model off` removes it. Off by default | Same | Same |
 
 What `wisdom guide model on` does not do in local mode: it adds no `prepare-commit-msg` (your commit
@@ -49,24 +49,20 @@ as it would in any Claude Code session.
    the commit's record (each piece, the step that made it) and, when the commit holds
    agent work, has a **guide** written: a short account for reviewers. It is written in
    two filters. First, without a model, the record shortlists the sessions whose recorded
-   steps made the commit, and a **window** for each: its turns since your previous commit
-   on this branch (the newest earlier commit this machine kept a record of, so never a
-   pulled one), up to this commit. Then, unless you turned model guides on, Wisdom writes a
+   steps made the commit, and the commit's **last point** in each: the last turn begun when the
+   commit was made. A commit is a checkpoint: everything before that point, back to the start of
+   the session, is its history, because people often discuss for many turns and then only say
+   "go ahead". Then, unless you turned model guides on, Wisdom writes a
    plain guide from the record. With `wisdom guide model on`, a cheap model (Claude Haiku 5.5 through
-   your own Claude Code login, unless the team names another) reads those windows with Wisdom's read-only ledger tool (its
-   only tool) and writes the guide. It may read the whole window, because the reason for a
-   change often sits in an earlier turn than the edit. Besides one paragraph per turn, the
+   your own Claude Code login, unless the team names another) reads those sessions back from their last points with Wisdom's read-only ledger tool (its
+   only tool) and writes the guide. Besides one paragraph per session, the
    guide has a short section, "Beyond the edits", for what the edits alone do not show: where
    the agent did not do what was asked (or did it differently), reasons given in other turns,
-   and the tests or checks run in the window and what they reported. A commit with more than
-   30 pieces gets one item per set of steps that made several of them (a tool call that wrote
-   2,000 files is one item listing its files), so its guide stays short enough to write in
-   time. A piece the model left out (on a big commit it can run out of room before the end of
-   the list) is filled from the plain guide, marked "From the record, no model", and the guide
-   says how many: "for 5 of 95 items; 90 from the record, no model". Wisdom checks that the guide covers
-   every piece, that every citation names a real step in one of the commit's sessions, and
-   that it falls inside that session's window, and keeps what that check found. A guide that
-   still fails is asked for once more with what was wrong (a citation of no real step, say). It cannot
+   the tests or checks run for the work and what they reported, and how far back it read. A session the model left out is filled from the plain guide, marked "From the record, no model", and the guide
+   says how many: "for 2 of 3 items; 1 from the record, no model". Wisdom checks that the guide covers
+   every session, that every citation names a real turn of one of the commit's sessions, and
+   that it is not after the commit's last point there, and keeps what that check found. A guide that
+   still fails is asked for once more with what was wrong (a citation of no real turn, say). It cannot
    check that the explanation is right, so a guide is always shown as derived, never as
    evidence.
 4. **Push.** Your own `git push` carries it all, for what you push: the commits the pushed
@@ -129,7 +125,7 @@ you push it: a plain guide is [final once pushed](#a-pushed-guide-is-final) too.
 | `wisdom disconnect` | Stops recording here, and takes Wisdom's git hooks out: your pushes send no sessions from this clone until you connect again. |
 | `wisdom team trust` | Shows the commands `wisdom-team.yaml` runs on this machine (`check`, `guides.command`) and, on a yes, lets them run. See [Trusting the team's commands](#trusting-the-teams-commands). |
 | `wisdom guide model on\|off` | Team mode: who writes your guides, a model reading the sessions (on) or Wisdom from the record with no model (off, the default). Local mode: whether a model writes one after each commit (off by default; on installs only `post-commit`). Each commit's job goes by the switch, and by the policy's `guides` writer, as they were at that commit. |
-| `wisdom guide <commit>` | Writes that commit's guide now, in either mode, from its record's window: plain, or by a model with `--model` (or when you enabled it). A plain guide never replaces a model's that passed. `--ignore "<session>: <reason>"` leaves a whole session out (see [Leaving a session out](#leaving-a-session-out)). In team mode it goes with your next push; in local mode it stays on this machine. A guide that passed its check is [final once pushed](#a-pushed-guide-is-final). |
+| `wisdom guide <commit>` | Writes that commit's guide now, in either mode, from its record: plain, or by a model with `--model` (or when you enabled it). A plain guide never replaces a model's that passed. `--ignore "<session>: <reason>"` leaves a whole session out (see [Leaving a session out](#leaving-a-session-out)). In team mode it goes with your next push; in local mode it stays on this machine. A guide that passed its check is [final once pushed](#a-pushed-guide-is-final). |
 | `wisdom glance --commit <commit>` | A commit's pieces, the steps that made them, and its guide. |
 | `wisdom team check --range A..B` | For CI: needs no data folder. Exit code 1 when a commit needs attention. In GitHub Actions, also a check run on the pull request, and the job's summary. |
 | `wisdom team push` | Sends now what your next `git push` would send: your links, sessions and records. |
@@ -189,20 +185,29 @@ commits made without Wisdom.
 
 ## What a guide holds
 
-A guide points to **turns**, never to single calls: one entry per turn that made part of the commit,
-with how many of its pieces, in which files. Pieces with no recording get an entry of their own.
+One entry per session that made part of the commit, with the commit's **last point** there: the last
+turn begun when the commit was made. Everything before it is the commit's history, so that is where to
+start, and read back from. Pieces with no recording get an entry of their own.
 
 ```text
-## Turns
-- t4 in session 9772135d · 11 pieces in schemas.ts
-  Made in [t4 9772135d] (claude-code). Asked: "…"
+## Sessions
+- session 9772135d · claude-code · last point t12
+  Start at [t12 9772135d] and read back.
 - not recorded · 1 piece in notes.txt
   No recording explains this.
 ```
 
-A model's guide says what each turn did and why instead. A citation of a call it writes becomes one
-of the call's turn. The steps behind each piece stay in the record: `wisdom glance --commit`.
-Guides written before 0.6.2 have one entry per piece (`## Items`) and are still checked as they were.
+The last point is the same whether the agent committed, another session did, or you did by hand. A turn
+that commits and then starts new work is the last point of that commit; the new work reaches the next
+commit, which has its own. The history can hold turns about other work: a plain guide picks none.
+
+A model's guide says what each session did for the commit and why instead, citing **turns**, never
+single calls (a call it cites becomes the call's turn). The steps behind each piece stay in the
+record: `wisdom glance --commit`. Guides written before 0.11 have one entry per turn (`## Turns`), and
+before 0.6.2 one per piece (`## Items`); both are kept, and checked as they were.
+
+An older Wisdom does not know this form and reports such a guide as incomplete. Update the version your
+CI installs (`.github/workflows/wisdom.yml`) before, or together with, your machines.
 
 ### Leaving a session out
 
@@ -314,11 +319,11 @@ review changes to such scripts as you would the team file.
 ## What a guide costs
 
 The writer starts from the record, the request of each turn involved and each cited step
-(up to 20,000 characters handed to it), then reads the sessions' windows itself, in at most
-30 model turns. What it reads grows with how much happened since your previous commit:
-small commits made often keep guides cheap. In the first live tests (2026-11-13) a guide took
+(up to 20,000 characters handed to it), then reads the sessions itself, back from their last points, in at most
+30 model turns. A long session costs more to read, and the writer may not reach its start: the guide
+says how far back it read. In the first live tests (2026-11-13, reading only back to the previous commit) a guide took
 15,000 to 70,000 tokens and cost $0.0013 to $0.0081 at Claude Haiku 5.5's API price ($0.10
-in, $0.50 out per million tokens); a long window costs more. On a subscription, it comes
+in, $0.50 out per million tokens); a long session costs more. On a subscription, it comes
 from your plan. Each job's line in `.wisdom/jobs.log` shows its cost. Off, the
 default, costs nothing.
 
@@ -619,10 +624,9 @@ came from, the patch-id step compares it with every record, so then every record
 - A push looks at up to 2,000 commits of what it pushes, as it did of the branch checked out.
 - `wisdom guide <commit>` cannot write a guide once a session its record names was deleted.
   If you delete sessions often, `wisdom guide model on` writes guides while they still exist.
-- The window starts at your previous commit on the branch that this machine recorded. A
-  session that only discussed or researched the work, and made none of the commit, is not
+- A session that only discussed or researched the work, and made none of the commit, is not
   shortlisted, so the guide cannot see it: keep one session per task.
-- The check proves each citation exists and sits inside its window, not that the sentence
+- The check proves each citation exists and is not after the commit's last point, not that the sentence
   citing it is right.
 - A session is pushed whole, as one compressed file per version, about 100 KB for a typical
   session. Git cannot store only the difference between two compressed versions, so a session

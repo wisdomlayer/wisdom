@@ -57,11 +57,11 @@ process.stdin.on('end', async () => {
   if (mode === 'slow') await new Promise(done => setTimeout(done, 5000));
   const n = Number(fs.readFileSync(${JSON.stringify(countFile)}, 'utf8')) + 1;
   fs.writeFileSync(${JSON.stringify(countFile)}, String(n));
-  const items = input.slice(input.indexOf('## Turns'), input.indexOf('\\nCommit ')).split('\\n').filter(line => line.startsWith('- '));
-  const out = ['## Summary', 'Guide number ' + n + '.' + (mode === 'secret' ? ' ${SECRET}' : ''), '', '## Turns'];
+  const items = input.slice(input.indexOf('## Sessions'), input.indexOf('\\nCommit ')).split('\\n').filter(line => line.startsWith('- '));
+  const out = ['## Summary', 'Guide number ' + n + '.' + (mode === 'secret' ? ' ${SECRET}' : ''), '', '## Sessions'];
   for (const line of items) {
-    const step = /^- (\\S+) in session (\\S+)/.exec(line);
-    out.push(line, '  Made here [' + (mode === 'bad' ? 't99/c9' : step[1]) + ' ' + step[2] + '].');
+    const at = /^- session (\\S+) .* last point (t\\d+)/.exec(line);
+    out.push(line, '  Made here [' + (mode === 'bad' ? 't99/c9' : at[2]) + ' ' + at[1] + '].');
   }
   process.stdout.write(out.join('\\n') + '\\n');
 });
@@ -307,7 +307,7 @@ test('wisdom guide --ignore, plain and by a model: the session is listed with it
   await send(obs('tool_finished', { toolCallId: 'n1', toolName: 'edit', isError: false, data: { content: 'ok' } }));
   t.alice.git('add', 'b.ts');
   const sha = await t.commit();
-  assert.match(t.local(sha).guide.text, /NOISY REQUEST/);
+  assert.match(t.local(sha).guide.text, /^- session noisy-se · pi · last point t1$/m);
   fs.writeFileSync(path.join(t.alice.data, 'wisdom.json'), '{}');
   const bin = path.resolve('dist', 'src', 'bin.js');
   const run = (...args: string[]) => spawnSync(process.execPath, [bin, 'guide', ...args], { cwd: t.alice.dir, encoding: 'utf8', windowsHide: true });
@@ -317,7 +317,7 @@ test('wisdom guide --ignore, plain and by a model: the session is listed with it
   assert.equal(plain.status, 0, plain.stderr);
   assert.equal(t.local(sha).guide.writer, 'Wisdom, no model');
   assert.match(t.local(sha).guide.text, line);
-  assert.doesNotMatch(t.local(sha).guide.text, /NOISY REQUEST/);
+  assert.doesNotMatch(t.local(sha).guide.text, /session noisy-se/);
 
   fs.writeFileSync(path.join(t.root, 'count'), '0');
   const model = run(sha, '--model', '--ignore', 'noisy-se: only tried things');

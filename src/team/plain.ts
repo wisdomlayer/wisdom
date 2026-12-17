@@ -1,6 +1,6 @@
 import { EvidenceReader } from '../storage/evidence.js';
-import type { CommitRecord, IgnoredSession } from './commits.js';
-import { forRecord, type Lookup, type SessionStore } from '../storage/store.js';
+import { lastPoint, type CommitRecord, type IgnoredSession } from './commits.js';
+import type { SessionStore } from '../storage/store.js';
 
 /** A commit's items and the plain guide: what a commit's record says, in sentences, with no
  * model. The plain guide is written by the team-mode job unless a person turned the model on,
@@ -107,9 +107,9 @@ const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 export interface TurnItem { key: string; label: string; recorded: boolean; session?: string; turn?: string; seen?: boolean }
 
-/** A guide's items: one per turn that made part of the commit, in the order of the commit's files,
- * then one per reason a part has no recording, so none can disappear. The writer, the plain guide
- * and the check all use this list. A part only ignored sessions made is under "Not read" instead. */
+/** The items of a guide written from 0.6.2 to 0.10, kept so those guides are still checked as they
+ * were: one per turn that made part of the commit, in the order of the commit's files, then one per
+ * reason a part has no recording. A part only ignored sessions made is under "Not read" instead. */
 export function turnItems(record: CommitRecord, ignored: IgnoredSession[] = []): TurnItem[] {
   const left = new Set(ignored.map(entry => entry.session));
   const made = new Map<string, TurnItem & { files: string[] }>();
@@ -128,10 +128,34 @@ export function turnItems(record: CommitRecord, ignored: IgnoredSession[] = []):
   }
   const items: TurnItem[] = [...made.values()].map(({ files, ...item }) => ({ ...item,
     label: `${count(files.length, 'piece')} in ${listed(files)}${item.seen ? '' : ' · changed outside any recorded step'}` }));
-  for (const [why, files] of none) items.push({ key: why, recorded: false, label: `${count(files.length, 'piece')} in ${listed(files)}` });
+  return [...items, ...unrecorded(none, partly)];
+}
+
+/** One item per reason a part of the commit has no recording, so none can disappear. */
+function unrecorded(none: Map<string, string[]>, partly: { path: string; lines: number }[]): TurnItem[] {
+  const items: TurnItem[] = [...none].map(([why, files]) => ({ key: why, recorded: false, label: `${count(files.length, 'piece')} in ${listed(files)}` }));
   if (partly.length) items.push({ key: 'partly not recorded', recorded: false,
     label: `${count(partly.reduce((sum, part) => sum + part.lines, 0), 'line')} in ${listed(partly.map(part => part.path))}` });
   return items;
+}
+
+/** A guide's items: one per session that made part of the commit, with its last point (policy 6.6),
+ * then what has no recording. The writer, the plain guide and the check all use this list. */
+export function sessionItems(record: CommitRecord, ignored: IgnoredSession[] = []): TurnItem[] {
+  const left = new Set(ignored.map(entry => entry.session));
+  const made = new Map<string, boolean>();
+  const none = new Map<string, string[]>();
+  const partly: { path: string; lines: number }[] = [];
+  for (const part of parts(record)) {
+    if (!part.turns.length) (none.get(part.why) ?? none.set(part.why, []).get(part.why)!).push(part.path);
+    else if (part.lines) partly.push(part);
+    for (const { session, seen } of part.turns) if (!left.has(session)) made.set(session, !!made.get(session) || seen);
+  }
+  return [...[...made].map(([id, seen]): TurnItem => {
+    const session = record.sessions.find(s => s.id === id), point = session && lastPoint(session);
+    return { key: `session ${shortId(record, id)}`, recorded: true, session: id, seen, ...(point ? { turn: `t${point}` } : {}),
+      label: [session?.harness, point ? `last point t${point}` : 'no turn recorded', seen ? '' : 'changed outside any recorded step'].filter(Boolean).join(' · ') };
+  }), ...unrecorded(none, partly)];
 }
 
 /** The line of one ignored session, with Wisdom's own count, up to the reason. */
@@ -164,7 +188,7 @@ export function readIgnored(record: CommitRecord, given: string[]): IgnoredSessi
     if (ignored.some(entry => entry.session === found[0].id)) throw new Error(`${name} is ignored twice.`);
     ignored.push({ session: found[0].id, reason });
   }
-  if (ignored.length && !turnItems(record, ignored).some(item => item.recorded)) throw new Error('At least one session that made part of this commit must remain.');
+  if (ignored.length && !sessionItems(record, ignored).some(item => item.recorded)) throw new Error('At least one session that made part of this commit must remain.');
   return ignored;
 }
 
@@ -178,14 +202,11 @@ export function turnRequest(store: SessionStore, id: string, position: string): 
   try { return JSON.parse(new EvidenceReader(store).read(record, 'data') ?? '{}').text; } catch { return undefined; }
 }
 
-const REQUEST_CHARS = 300;
-
-/** Each turn that made part of the commit, with its request. It says what and where, never why
- * beyond those requests. A long request is cut, and the cut says how to read the rest. `stores`
- * finds the store that holds a session; a turn of a session not found here has no request. */
-export function plainGuide(record: CommitRecord, stores: Lookup, ignored: IgnoredSession[] = []): string {
-  const out = ['## Summary', plainSummary(record), '', '## Turns'];
-  for (const lines of plainItems(record, stores, ignored).values()) out.push(...lines);
+/** Each session behind the commit and its last point there: where to start, and read back from. It
+ * picks no turns, because the reasons are usually in the discussion before the one that made the code. */
+export function plainGuide(record: CommitRecord, ignored: IgnoredSession[] = []): string {
+  const out = ['## Summary', plainSummary(record), '', '## Sessions'];
+  for (const lines of plainItems(record, ignored).values()) out.push(...lines);
   return out.join('\n') + '\n' + notRead(record, ignored);
 }
 
@@ -219,24 +240,15 @@ export function problemSummary(problems: string[], examples = 3): string {
 
 /** The plain guide's summary line. */
 export const plainSummary = (record: CommitRecord) => `${record.commit.subject.split('\n')[0]}. Written by Wisdom from the commit's record, without a model: `
-  + 'the turns that made it and what was asked in each. It does not say why beyond those requests.';
+  + 'the sessions behind it, each with its last point, the last turn begun when the commit was made. It does not say why: everything before a last point is the history to read.';
 
 /** Each item of the plain guide by its key: its `- key · label` line and its paragraph. A model's
  * guide that leaves items out has them filled from here (guides.ts fillFromPlain). */
-export function plainItems(record: CommitRecord, lookup: Lookup, ignored: IgnoredSession[] = []): Map<string, string[]> {
-  // Each session as the record names it: its recorder's, never another's under the same ID (policy 5.41).
-  const stores = forRecord(lookup, record);
+export function plainItems(record: CommitRecord, ignored: IgnoredSession[] = []): Map<string, string[]> {
   const out = new Map<string, string[]>();
-  for (const item of turnItems(record, ignored)) {
-    const head = `- ${item.key} · ${item.label}`;
-    if (!item.recorded) { out.set(item.key, [head, '  No recording explains this.']); continue; }
-    const harness = record.sessions.find(s => s.id === item.session)?.harness;
-    const cite = `[${item.turn} ${shortId(record, item.session!)}]`;
-    const store = stores(item.session!);
-    const text = store ? turnRequest(store, item.session!, item.turn!)?.replace(/\s+/g, ' ').trim() : undefined;
-    const asked = !text ? '' : text.length > REQUEST_CHARS
-      ? ` Asked: "${text.slice(0, REQUEST_CHARS)}" [… ${text.length - REQUEST_CHARS} more characters: open ${item.turn} to read it all].` : ` Asked: "${text}".`;
-    out.set(item.key, [head, `  ${item.seen ? `Made in ${cite}` : `Changed outside any recorded step, seen at ${cite}`}${harness ? ` (${harness})` : ''}.${asked}`]);
+  for (const item of sessionItems(record, ignored)) {
+    out.set(item.key, [`- ${item.key} · ${item.label}`, !item.recorded ? '  No recording explains this.'
+      : item.turn ? `  Start at [${item.turn} ${shortId(record, item.session!)}] and read back.` : '  It has no turn to start at: glance at the session.']);
   }
   return out;
 }

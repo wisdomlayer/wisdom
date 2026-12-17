@@ -250,14 +250,16 @@
         "id": "s1",
         "harness": "claude-code",
         "person": "maya",
-        "present": true
+        "present": true,
+        "lastPoint": 1
       },
       {
         "key": "r1/s2",
         "id": "s2",
         "harness": "claude-code",
         "person": "maya",
-        "present": true
+        "present": true,
+        "lastPoint": 1
       }
     ]
   },
@@ -329,7 +331,8 @@
         "id": "s1",
         "harness": "claude-code",
         "person": "maya",
-        "present": true
+        "present": true,
+        "lastPoint": 1
       }
     ],
     "change": "126"
@@ -407,7 +410,8 @@
         "id": "s1",
         "harness": "claude-code",
         "person": "maya",
-        "present": true
+        "present": true,
+        "lastPoint": 1
       }
     ],
     "change": "126"
@@ -462,7 +466,8 @@
         "id": "s1",
         "harness": "claude-code",
         "person": "maya",
-        "present": true
+        "present": true,
+        "lastPoint": 1
       }
     ],
     "change": "121"
@@ -538,7 +543,8 @@
         "id": "s1",
         "harness": "claude-code",
         "person": "maya",
-        "present": true
+        "present": true,
+        "lastPoint": 1
       }
     ],
     "change": "124"
@@ -596,7 +602,8 @@
         "id": "sX",
         "harness": "claude-code",
         "person": "maya",
-        "present": false
+        "present": false,
+        "lastPoint": 1
       }
     ],
     "change": "124"
@@ -697,14 +704,16 @@
         "id": "s1",
         "harness": "claude-code",
         "person": "maya",
-        "present": true
+        "present": true,
+        "lastPoint": 1
       },
       {
         "key": "r1/sX",
         "id": "sX",
         "harness": "claude-code",
         "person": "maya",
-        "present": false
+        "present": false,
+        "lastPoint": 1
       }
     ],
     "change": "124"
@@ -757,7 +766,8 @@
         "id": "s1",
         "harness": "claude-code",
         "person": "maya",
-        "present": true
+        "present": true,
+        "lastPoint": 1
       }
     ],
     "change": "126"
@@ -810,7 +820,8 @@
         "id": "s1",
         "harness": "claude-code",
         "person": "maya",
-        "present": true
+        "present": true,
+        "lastPoint": 1
       }
     ],
     "change": "126"
@@ -893,7 +904,8 @@
         "id": "s1",
         "harness": "claude-code",
         "person": "maya",
-        "present": true
+        "present": true,
+        "lastPoint": 1
       }
     ]
   },

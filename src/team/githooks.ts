@@ -194,8 +194,7 @@ function madeHere(project: string, sha: string): boolean {
   return !me || committer === me;
 }
 
-/** `wisdom guide <commit>`: write the guide of one commit now, from its kept record and the window
- * stored in it, in any mode: by a model with `--model` or when the person enabled it, else plain.
+/** `wisdom guide <commit>`: write the guide of one commit now, from its kept record, in any mode: by a model with `--model` or when the person enabled it, else plain.
  * `ignore` leaves whole sessions out, for this writing only. A plain guide never replaces a model's
  * that passed. It replaces a guide already there, as a new
  * version of the record's ref, unless that guide passed its check and was pushed: then it is
@@ -229,7 +228,7 @@ export async function guideCommit(dataDir: string, ref: string, options: { model
     bytes = records.read('own', sha);
   }
   if (!bytes) throw new Error(`No record was kept for ${short}: Wisdom keeps one for the commits you make while it records. `
-    + `wisdom glance --commit ${short} works out its pieces now, but a guide needs the kept record and its window.`);
+    + `wisdom glance --commit ${short} works out its pieces now, but a guide needs the kept record.`);
   const record = JSON.parse(bytes.toString('utf8')) as CommitRecord;
   if (!agentWork(record)) throw new Error(`${short} has no recorded agent work, so there is nothing for a guide to explain.`);
   const ignored = readIgnored(record, options.ignore ?? []);

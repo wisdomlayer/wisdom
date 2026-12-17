@@ -14,7 +14,7 @@ import { guideCommit, hooksDir, hooksInstalled, installHooks, jobs, LOCAL_HOOKS,
 import { relink, setSync } from '../src/team/relink.js';
 import { checkGuide, citeTurns, fillFromPlain, modelOn, setModel } from '../src/team/guides.js';
 import { claudeOutput, guidePrompt, guideSettings } from '../src/team/writer.js';
-import { GUIDE_OPENING, items, notRead, PLAIN_MARK, plainGuide, problemSummary, readIgnored, turnItems, writtenBy } from '../src/team/plain.js';
+import { GUIDE_OPENING, items, notRead, PLAIN_MARK, plainGuide, problemSummary, readIgnored, sessionItems, turnItems, writtenBy } from '../src/team/plain.js';
 import { guideWriterRun } from '../src/record/captures.js';
 import { startDetached } from '../src/service/client.js';
 import { observeSession, openSession } from './session.js';
@@ -39,12 +39,12 @@ function fakeWriter(root: string): string {
   fs.writeFileSync(file, `let input = '';
 process.stdin.on('data', chunk => input += chunk);
 process.stdin.on('end', () => {
-  const template = input.slice(input.indexOf('## Turns'), input.indexOf('\\nCommit '));
+  const template = input.slice(input.indexOf('## Sessions'), input.indexOf('\\nCommit '));
   const items = template.split('\\n').filter(line => line.startsWith('- '));
-  const out = ['## Summary', 'Written by a stand-in for ' + process.env.WISDOM_GUIDE_MODEL + '.', '', '## Turns'];
+  const out = ['## Summary', 'Written by a stand-in for ' + process.env.WISDOM_GUIDE_MODEL + '.', '', '## Sessions'];
   for (const line of items) {
-    const step = /^- (\\S+) in session (\\S+)/.exec(line);
-    out.push(line, step ? '  Made by this step [' + step[1] + '/c1 ' + step[2] + ']; its turn: [' + step[1] + ' ' + step[2] + '].' : '  No recording explains it.');
+    const at = /^- session (\\S+) .* last point (t\\d+)/.exec(line);
+    out.push(line, at ? '  Made by this step [' + at[2] + '/c1 ' + at[1] + ']; its turn: [' + at[2] + ' ' + at[1] + '].' : '  No recording explains it.');
   }
   process.stdout.write(out.join('\\n') + '\\n');
 });
@@ -105,7 +105,7 @@ test('team mode: every commit gets its link line, a model writes the guide after
     assert.match(kept.guide.writer, /writer\.mjs" \(model not named\)$/);
     assert.doesNotMatch(kept.guide.writer, /claude-haiku/);
     assert.deepEqual(kept.guide.problems, []);
-    assert.match(kept.guide.text, /^- t1 in session alice-se · 1 piece in a\.ts\n {2}Made by this step \[t1 alice-se\]; its turn: \[t1 alice-se\]\.$/m);
+    assert.match(kept.guide.text, /^- session alice-se · pi · last point t1\n {2}Made by this step \[t1 alice-se\]; its turn: \[t1 alice-se\]\.$/m);
     // The job says what it did, one line in jobs.log.
     const jobsLog = path.join(alice.data, 'jobs.log');
     const logged = await until('the job line', () => fs.existsSync(jobsLog) ? fs.readFileSync(jobsLog, 'utf8').split('\n').find(l => l.includes(sha.slice(0, 12))) : undefined);
@@ -152,12 +152,12 @@ test('team mode: every commit gets its link line, a model writes the guide after
     assert.match(squashed, /^ {4}@@ -2,1 \+2,1 @@ {2}t1\/c1 in session alice-se$/m);
     assert.match((await prCheck(bob.dir, `${base}..HEAD`)).text, /carries 1 recorded commit/);
 
-    // The first commit's window reads its session from the start.
-    assert.equal(kept.window.since, undefined);
+    // Each session's history runs from its start to the commit's last point.
+    assert.equal(kept.window, undefined);
     assert.deepEqual(kept.sessions[0].turns, [1, 1]);
 
     // A person who turns guides off calls no model: Wisdom writes a plain guide from the
-    // record, and CI accepts it. The window now starts at Alice's previous commit.
+    // record, and CI accepts it. Its history still starts at turn 1, before Alice's previous commit.
     setModel(alice.data, false);
     assert.equal(modelOn(alice.data), false);
     await send(obs('input', { data: { text: 'Make one say ONE.' } }));
@@ -169,33 +169,34 @@ test('team mode: every commit gets its link line, a model writes the guide after
     const offRecord = await until('the plain guide', () => record(alice.dir, off)?.guide ? record(alice.dir, off) : undefined);
     assert.equal(offRecord.guide.writer, 'Wisdom, no model');
     assert.deepEqual(offRecord.guide.problems, []);
-    assert.match(offRecord.guide.text, /^- t2 in session alice-se · 1 piece in a\.ts\n {2}Made in \[t2 alice-se\] \(pi\)\. Asked: "Make one say ONE\."\.$/m);
-    assert.equal(offRecord.window.since.commit, sha);
+    assert.match(offRecord.guide.text, /^## Sessions\n- session alice-se · pi · last point t2\n {2}Start at \[t2 alice-se\] and read back\.$/m);
     assert.deepEqual(offRecord.sessions[0].turns, [1, 2]);
     assert.match((await call(daemon.connection, '/ledger', { glance: true, commit: 'HEAD' })).text,
-      new RegExp(`^ {4}window: since your previous commit on this branch, ${sha.slice(0, 12)} `, 'm'));
+      /t2\/c1 · last point t2\n {4}Everything before a last point is this commit's history: start there and read back\.$/m);
     assert.equal(spawnSync('git', ['push', 'origin', 'main'], { cwd: alice.dir, windowsHide: true }).status, 0);
     const offCheck = await prCheck(alice.dir, `${sha}..${off}`);
     assert.equal(offCheck.ok, true, offCheck.text);
     assert.match(offCheck.text, /guide by Wisdom, no model/);
 
-    // A model told to explore is given the sessions and their windows, and the ledger tool.
+    // A model told to explore is given the sessions and their last points, and the ledger tool.
     const explore = guidePrompt(daemon.captures, offRecord, true);
-    assert.match(explore, /^- alice-session-1 \(pi\) · made t2\/c1 · window t1–t2$/m);
+    assert.match(explore, /^- alice-session-1 \(pi\) · made t2\/c1 · last point t2$/m);
     assert.match(explore, /you have one tool, ledger/);
     assert.doesNotMatch(explore, /Do not use tools/);
     // It asks for what the edits alone do not show (live test 8.7): departures, reasons, tests.
-    for (const asked of [/where the agent did not do what was asked/, /reasons given in other turns/, /tests or checks run in the window/,
+    for (const asked of [/where the agent did not do what was asked/, /reasons given in other turns/, /tests or checks run for this work/, /^Read back to: /m,
       /^## Beyond the edits$/m, /^Departed from the request: /m, /^Reasons from other turns: /m, /^Tests run: /m]) assert.match(explore, asked);
     assert.match(guidePrompt(daemon.captures, offRecord), /^Tests run: <.*"none shown in the evidence">$/m);
     // That section is optional for the check, and its citations are checked like any other.
-    const beyond = '\n## Beyond the edits\nDeparted from the request: none found in the window\nReasons from other turns: none\nTests run: the edit was checked [t2 alice-se]\n';
+    const beyond = '\n## Beyond the edits\nDeparted from the request: none found in what was read\nReasons from other turns: none\nTests run: the edit was checked [t2 alice-se]\n';
     assert.deepEqual(checkGuide(offRecord.guide.text + beyond, offRecord, () => daemon.captures, () => ['alice-session-1']), []);
     assert.match(checkGuide(offRecord.guide.text + beyond.replace('[t2 alice-se]', '[t9 alice-se]'), offRecord, () => daemon.captures, () => ['alice-session-1']).join('\n'), /t9/);
-    // A citation of a turn outside the window, or of a session that is not the commit's, fails the check.
+    // A reason given before the previous commit can be cited, in a record kept before 0.11 too, whose
+    // turns start at that commit. A citation of a turn after the last point, or of a session that is not the commit's, fails the check.
     const ids = () => ['alice-session-1', 'other-session-x'];
-    const narrow = { ...offRecord, sessions: [{ ...offRecord.sessions[0], turns: [2, 2] }] };
-    assert.match(checkGuide(offRecord.guide.text.replace('[t2 alice-se]', '[t1 alice-se]'), narrow, () => daemon.captures, ids).join('\n'), /outside this commit's window/);
+    const at = (turns: [number, number]) => ({ ...offRecord, sessions: [{ ...offRecord.sessions[0], turns }] });
+    assert.deepEqual(checkGuide(offRecord.guide.text + 'Reasons [t1 alice-se].\n', at([2, 2]), () => daemon.captures, ids), []);
+    assert.match(checkGuide(offRecord.guide.text, at([1, 1]), () => daemon.captures, ids).join('\n'), /after this commit's last point in that session \(t1\)/);
 
     // Retention keeps a session a pushed record still names.
     fs.writeFileSync(policyFile, stringify({ ...parse(fs.readFileSync(policyFile, 'utf8')), retentionDays: 30 }));
@@ -230,10 +231,10 @@ test('team mode: every commit gets its link line, a model writes the guide after
     // A second fetch has nothing left to remove, and says so.
     const secondFetch = await call(bobDaemon.connection, '/team', { action: 'fetch' });
     assert.deepEqual([secondFetch.removed, secondFetch.notRemoved], [[], 0]);
-    // Bob reads Alice's record: the window is her previous commit, not his (live test 5.11).
+    // Bob reads Alice's record: her session's last point, whoever reads it (live test 5.11).
     bob.git('fetch', '-q', 'origin');
     const bobReads = (await call(bobDaemon.connection, '/ledger', { glance: true, commit: off })).text;
-    assert.match(bobReads, new RegExp(`^ {4}window: since the recorder's previous commit on this branch, ${sha.slice(0, 12)} `, 'm'));
+    assert.match(bobReads, /^ {4}alice-session-1 .* · last point t2$/m);
     // And a commit of hers with no record anywhere: none is here, not "none was kept".
     assert.match((await call(bobDaemon.connection, '/ledger', { glance: true, commit: base })).text,
       /^worked out now from the recordings here; no record of this commit is here$/m);
@@ -321,7 +322,7 @@ test('local mode: glance --commit shows a plain guide built when read; guide on 
     const read = async () => (await call(daemon.connection, '/ledger', { glance: true, commit: sha })).text;
     const text = await read();
     assert.match(text, new RegExp(`^guide · plain, built from the record now, no model · derived, not evidence · not stored; a model guide on request: wisdom guide ${sha.slice(0, 12)} --model$`, 'm'));
-    assert.match(text, /^ {4}- t1 in session me-sessi · 1 piece in a\.ts\n {6}Made in \[t1 me-sessi\] \(pi\)\. Asked: "Make two say TWO\."\.$/m);
+    assert.match(text, /^ {4}- session me-sessi · pi · last point t1\n {6}Start at \[t1 me-sessi\] and read back\.$/m);
     assert.equal(await read(), text);
     assert.equal(record(me.dir, sha).guide, undefined);
 
@@ -561,10 +562,13 @@ test('a secret quoted in a commit record is redacted before push, in every versi
     await send(obs('tool_started', { toolCallId: 'e1', toolName: 'edit', data: { input: { path: 'a.ts' } } }));
     fs.writeFileSync(path.join(alice.dir, 'a.ts'), 'ONE\n');
     await send(obs('tool_finished', { toolCallId: 'e1', toolName: 'edit', isError: false, data: { content: 'ok' } }));
-    alice.git('commit', '-q', '-am', 'shout');
+    // The plain guide quotes the commit's subject, secret included, on this machine; never the request.
+    const typed = 'sk-proj-zyxwvutsrqponmlkjihgfedcba654321';
+    await send(obs('input', { data: { text: `Not ${typed}. Commit it.` } }));
+    alice.git('commit', '-q', '-am', `shout ${secret}`);
     const sha = alice.git('rev-parse', 'HEAD');
-    // The plain guide quotes the request as asked, secret included, on this machine.
     await until('the plain guide', () => record(alice.dir, sha)?.guide?.text.includes(secret) ? true : undefined);
+    assert(!JSON.stringify(record(alice.dir, sha)).includes(typed), 'what a person typed stays in the session');
 
     const pushed = spawnSync('git', ['push', 'origin', 'main'], { cwd: alice.dir, encoding: 'utf8', windowsHide: true });
     assert.equal(pushed.status, 0, pushed.stderr);
@@ -669,6 +673,64 @@ test('a commit\'s job goes by the guide switch and writer as they were at the co
   } finally { await daemon.close(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); }
 });
 
+test('a commit is a checkpoint: "commit this, then start the next part" ends its history at that turn, and the next commit has a last point of its own', { skip: !hasGit }, async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'wisdom-checkpoint-')));
+  const origin = path.join(root, 'origin.git');
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin], { windowsHide: true });
+  const me = person(root, 'me', origin, false);
+  fs.writeFileSync(path.join(me.dir, 'a.ts'), 'one\n'); fs.writeFileSync(path.join(me.dir, 'b.ts'), 'one\n');
+  me.git('add', '-A'); me.git('commit', '-q', '-m', 'start');
+  const daemon = await startDaemon(me.data, 0);
+  try {
+    const { captureId: id } = await openSession(daemon.connection, { harness: 'pi', sessionId: 'check-session-1', workspaceRoot: me.dir, source: null });
+    const send = (o: unknown) => observeSession(daemon.connection, id, o);
+    // Git keeps a commit's time in whole seconds, so a turn that must come after it waits.
+    const ask = async (text: string) => { await new Promise(resolve => setTimeout(resolve, 2_100)); await send(obs('input', { data: { text } })); };
+    const edit = async (call: string, file: string) => {
+      await send(obs('tool_started', { toolCallId: call, toolName: 'edit', data: { input: { path: file } } }));
+      fs.writeFileSync(path.join(me.dir, file), `${call}\n`);
+      await send(obs('tool_finished', { toolCallId: call, toolName: 'edit', isError: false, data: { content: 'ok' } }));
+    };
+    const commit = async (subject: string) => {
+      me.git('commit', '-q', '-am', subject);
+      const sha = me.git('rev-parse', 'HEAD');
+      return { sha, kept: await until('the record', () => record(me.dir, sha)) };
+    };
+    await ask('Never go over 50%. Build the first part.');
+    await edit('e1', 'a.ts');
+    await ask('Commit this, then start the next part.');
+    const first = await commit('first');
+    await edit('e2', 'b.ts');
+    await ask('What is left?');
+    await ask('Nothing. Commit it.');
+    const second = await commit('second');
+    await ask('Now something else.');
+
+    assert.deepEqual([first.kept.sessions[0].positions, first.kept.sessions[0].turns], [['t1/c1'], [1, 2]]);
+    assert.deepEqual([second.kept.sessions[0].positions, second.kept.sessions[0].turns], [['t2/c1'], [1, 4]], 'its code was made in t2, its history goes on to t4');
+    // Worked out when read, with no record kept, it is the same point.
+    me.git('update-ref', '-d', recordRef(second.sha));
+    const text = (await call(daemon.connection, '/ledger', { glance: true, commit: second.sha })).text;
+    assert.match(text, /^worked out now from the recordings/m);
+    assert.match(text, /t2\/c1 · last point t4$/m);
+  } finally { await daemon.close(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); }
+});
+
+test('a guide written before 0.11, one item per turn, still passes the check it was written for', () => {
+  const rec = { kind: 'wisdom-commit-record', version: 1, commit: { sha: 'c'.repeat(40), subject: 'old', committedAt: new Date().toISOString(), tree: '' },
+    made: 'commit', madeAt: new Date().toISOString(), wisdomVersion: '0.10.0', window: { since: { commit: 'b'.repeat(40), at: 'x' }, until: 'y' },
+    steps: [{ session: 'old-session-1', position: 't5/c1', attribution: 'observed-during-tool', before: null, after: 'h' }],
+    files: [{ path: 'a.ts', operation: 'modify', added: 1, removed: 0, complete: true, chain: [0], pieces: [{ header: '@@ -1,1 +1,1 @@', steps: [0], unexplained: 0 }] }],
+    sessions: [{ id: 'old-session-1', harness: 'pi', positions: ['t5/c1'], turns: [4, 6] }] } as any;
+  const old = ['## Summary', 'Old.', '', '## Turns', '- t5 in session old-sess · 1 piece in a.ts', '  Made in it. Asked: "do it".', ''].join('\n');
+  assert.deepEqual(checkGuide(old, rec, () => undefined, () => []), []);
+  assert.match(checkGuide(old.replace('- t5', '- t4'), rec, () => undefined, () => []).join(), /"- t5 in session old-sess" is missing/);
+  // What is written for it now starts at its last point, the end of the turns it kept.
+  assert.match(plainGuide(rec), /^- session old-sess · pi · last point t6$/m);
+  // A record with no turns kept falls back to the last turn it cites.
+  assert.match(plainGuide({ ...rec, sessions: [{ ...rec.sessions[0], turns: undefined }] }), /last point t5$/m);
+});
+
 test('a huge commit made by one step is one guide item, and a guide of the grouped items, as written before 0.6.2, still passes the check (live test 8.1)', () => {
   const step = { session: 'big-session-1', position: 't1/c1', attribution: 'observed-during-tool', before: null, after: 'h' };
   const other = { ...step, position: 't2/c1' };
@@ -689,35 +751,35 @@ test('a huge commit made by one step is one guide item, and a guide of the group
   assert.deepEqual(checkGuide(guide, big, () => undefined, () => []), []);
   assert.deepEqual(turnItems(big).map(item => `${item.key} · ${item.label}`.replace(/gen\/f0.*more/, 'FILES')), [
     't1 in session big-sess · 2000 pieces in FILES', 't2 in session big-sess · 1 piece in src/main.ts', 'not recorded · 1 piece in notes.txt']);
-  assert(plainGuide(big, () => undefined).split('\n').length < 20, 'the plain guide is short too');
+  assert(plainGuide(big).split('\n').length < 20, 'the plain guide is short too');
 });
 
-test('a model guide that stops early is filled from the record: every turn is answered, the model\'s own items stay, and the check passes on coverage', () => {
-  const step = (n: number) => ({ session: 'fill-session-1', position: `t${n}/c1`, attribution: 'observed-during-tool', before: null, after: `h${n}` });
+test('a model guide that stops early is filled from the record: every session is answered, the model\'s own items stay, and the check passes on coverage', () => {
+  const step = (n: number) => ({ session: `fill-s${n}-session`, position: `t${n}/c1`, attribution: 'observed-during-tool', before: null, after: `h${n}` });
   const files = Array.from({ length: 6 }, (_, n) => ({ path: `src/f${n}.ts`, operation: 'create', added: 1, removed: 0, complete: true, chain: [n],
     pieces: [{ header: '@@ -0,0 +1,1 @@', steps: [n], unexplained: 0 }] }));
   const rec = { kind: 'wisdom-commit-record', version: 1, commit: { sha: 'e'.repeat(40), subject: 'six files', committedAt: new Date().toISOString(), tree: '' },
     made: 'commit', madeAt: new Date().toISOString(), wisdomVersion: 'test', steps: files.map((_, n) => step(n + 1)), files,
-    sessions: [{ id: 'fill-session-1', harness: 'claude-code', positions: files.map((_, n) => `t${n + 1}/c1`) }] } as any;
-  const list = turnItems(rec);
-  const model = ['## Summary', 'Adds six files.', '', '## Turns',
-    `- ${list[0].key} · ${list[0].label}`, '  The first file [t1 fill-ses].',
+    sessions: files.map((_, n) => ({ id: `fill-s${n + 1}-session`, harness: 'claude-code', positions: [`t${n + 1}/c1`] })) } as any;
+  const list = sessionItems(rec);
+  const model = ['## Summary', 'Adds six files.', '', '## Sessions',
+    `- ${list[0].key} · ${list[0].label}`, '  The first file [t1 fill-s1-].',
     `- ${list[1].key} · ${list[1].label}`, '',
     '', '## Beyond the edits', 'Not covered: the other four files.', '', '## Not read', '- invented by the model', ''].join('\n');
   const coverage = (text: string) => checkGuide(text, rec, () => undefined, () => []).filter(p => /is missing|nothing is written/.test(p));
   assert.equal(coverage(model).length, 5, '4 missing, 1 empty');
-  const filled = fillFromPlain(model, rec, () => undefined);
+  const filled = fillFromPlain(model, rec);
   assert.deepEqual([filled.filled, filled.items], [5, 6]);
   assert.deepEqual(coverage(filled.text), [], 'every item answered');
-  assert.match(filled.text, /^## Summary\nAdds six files\.\n\n## Turns\n/, 'the model\'s summary stays');
-  assert.match(filled.text, /The first file \[t1 fill-ses\]\./, 'the model\'s own item stays as written');
+  assert.match(filled.text, /^## Summary\nAdds six files\.\n\n## Sessions\n/, 'the model\'s summary stays');
+  assert.match(filled.text, /The first file \[t1 fill-s1-\]\./, 'the model\'s own item stays as written');
   assert.equal(filled.text.split(PLAIN_MARK).length - 1, 5, 'each filled item says it is from the record');
   assert.match(filled.text, /\n## Beyond the edits\nNot covered: the other four files\.\n$/, 'its closing sections stay, at the end, and its own "Not read" does not');
   assert.deepEqual(list.map(item => filled.text.indexOf(`- ${item.key}`) >= 0), list.map(() => true));
   // A guide that answers everything is left exactly as it was; one with no summary gets the plain one.
-  const whole = plainGuide(rec, () => undefined);
-  assert.deepEqual(fillFromPlain(whole, rec, () => undefined), { text: whole, filled: 0, items: 6 });
-  assert.match(fillFromPlain('nothing useful', rec, () => undefined).text, /^## Summary\nsix files\. Written by Wisdom from the commit's record/);
+  const whole = plainGuide(rec);
+  assert.deepEqual(fillFromPlain(whole, rec), { text: whole, filled: 0, items: 6 });
+  assert.match(fillFromPlain('nothing useful', rec).text, /^## Summary\nsix files\. Written by Wisdom from the commit's record/);
   // A model's citation of a call becomes one of its turn; left as it is, the check refuses it.
   assert.equal(citeTurns('See [t4/c8 fill-session-1], [a1/c2 fill-ses] and [t5 fill-ses].'), 'See [t4 fill-session-1], [a1 fill-ses] and [t5 fill-ses].');
   assert.match(checkGuide(whole + '\n[t1/c1 fill-ses]\n', rec, () => undefined, () => []).join('\n'), /a guide cites turns, not single calls/);
@@ -745,11 +807,12 @@ test('--ignore: whole sessions with a reason; Wisdom lists and counts each, and 
   const ignored = readIgnored(rec, [`${B}: only re-ran tests [t9 zzzzzzzz]\n## Turns`]);
   assert.deepEqual(ignored, [{ session: B, reason: 'only re-ran tests [t9 zzzzzzzz] ## Turns' }]);
   assert.equal(notRead(rec, ignored), '\n## Not read\n- bbbbbbbb-1 · worked on 2 of 4 pieces, 1 of them alone · "only re-ran tests [t9 zzzzzzzz] ## Turns" (reason given with the command)\n');
-  const text = plainGuide(rec, () => undefined, ignored);
-  assert.doesNotMatch(text, /t2 in session/);
+  assert.deepEqual(sessionItems(rec).map(item => item.key), ['session aaaaaaaa', 'session bbbbbbbb-1', 'session bbbbbbbb-2', 'partly not recorded']);
+  const text = plainGuide(rec, ignored);
+  assert.doesNotMatch(text, /- session bbbbbbbb-1/);
   const problems = (given: string) => checkGuide(given, rec, () => undefined, () => [A, B, C], ignored).filter(p => !/session not available/.test(p));
   assert.deepEqual(problems(text), []);
-  assert.match(problems(text.replace('## Turns', '## Turns\n- note\n  see [t2 bbbbbbbb-1]')).join(), /is left out of this guide/);
+  assert.match(problems(text.replace('## Sessions', '## Sessions\n- note\n  see [t2 bbbbbbbb-1]')).join(), /is left out of this guide/);
   assert.match(problems(text.replace('worked on 2 of 4', 'worked on 0 of 4')).join(), /is missing under "## Not read"/);
   assert.deepEqual(problems(text.replace('only re-ran tests', '[redacted]')), [], 'a push may redact the reason');
 });

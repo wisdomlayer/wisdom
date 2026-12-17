@@ -237,10 +237,10 @@ function Panel({ route, index, manifest, selected, onSelect }: { route: Route; i
   if (route.view === 'change') return (
     <div className="helptext">
       <span className="kicker">How to read it</span><h3>Drag the canvas, click anything</h3>
-      <p>Commit cards sit on the branch. Below, each session is a row of snippets: one per stretch of turns a commit points to, at most five boxes, with ⋯ when there are more.
-        A straight wire runs from a commit to its snippet: that pointer is what a commit&apos;s record stores.</p>
-      <p>Click a commit card to preview it here, then open its page. Click a snippet and its session opens here with that stretch marked; a turn opens to the chat view.</p>
-      <p>Faded boxes are turns another change&apos;s commit points to; dashed ones, turns no commit points to.</p>
+      <p>Commit cards sit on the branch. Below, each session is a row of turn boxes, with ⋯ for a long stretch.
+        A commit&apos;s wire runs to its last point in the session: the last turn begun when the commit was made. Everything before it, back to the start, is that commit&apos;s history.</p>
+      <p>Click a commit card to preview it here, then open its page. Click a stretch of turns and its session opens here with that stretch marked; a turn opens to the chat view.</p>
+      <p>Dashed boxes are turns after the last commit here.</p>
     </div>
   );
   if (route.view === 'people') return <div className="helptext"><span className="kicker">People</span><h3>Click a person</h3><p>Their recent changes and the sessions they recorded open here.</p></div>;

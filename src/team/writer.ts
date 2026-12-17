@@ -5,9 +5,9 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { ledger } from '../read/discovery.js';
 import { onPath, resolveCommand } from '../harnesses/launch.js';
-import { agentWork, type CommitRecord, type IgnoredSession, type RecordGuide } from './commits.js';
+import { agentWork, lastPoint, type CommitRecord, type IgnoredSession, type RecordGuide } from './commits.js';
 import { checkGuide, citeTurns, fillFromPlain } from './guides.js';
-import { GUIDE_OPENING, notRead, plainGuide, shortId, turnItems, turnOf, turnRequest } from './plain.js';
+import { GUIDE_OPENING, notRead, plainGuide, sessionItems, shortId, turnOf, turnRequest } from './plain.js';
 import { trusted, untrustedNote, type Policy } from './gitrefs.js';
 import { DEFAULT_MODEL, harnessPath, settingsOrDefaults } from '../core/settings.js';
 import type { SessionStore } from '../storage/store.js';
@@ -15,12 +15,11 @@ import type { SessionStore } from '../storage/store.js';
 /** The guide writer. A commit's guide is written in two filters:
  *
  *   1. Deterministic: the record shortlists the sessions whose recorded steps made the
- *      commit, and the window each may be read in, from this person's previous commit on the
- *      branch up to this one (commits.ts: windowStart, windowTurns).
+ *      commit, each with the commit's last point in it (commits.ts: historyTurns, lastPoint).
  *   2. A model: a short-lived, cheap one, by default Claude Haiku 5.5 through the person's own
- *      Claude Code, explores those sessions inside their windows with Wisdom's read-only
+ *      Claude Code, explores those sessions, back from their last points, with Wisdom's read-only
  *      ledger tool, and writes the guide, citing what it read. The reason for a change often
- *      sits in an earlier turn than the edit, which is why it may read the whole window. It
+ *      sits in an earlier turn than the edit, which is why it may read back to the session's start. It
  *      did not do the work, so it has no stake in flattering it.
  *
  * A team's own writer (guides.command in wisdom-team.yaml) reads a prompt on stdin with the
@@ -55,7 +54,6 @@ export function guideSettings(policy: Policy | undefined, project: string): { mo
 }
 
 const cut = (text: string, limit: number) => text.length <= limit ? text : `${text.slice(0, limit)}\n[cut here for this guide: ${text.length - limit} more characters; open the step to read all of it]`;
-const turns = (range: [number, number]) => range[0] === range[1] ? `t${range[0]}` : `t${range[0]}–t${range[1]}`;
 
 /** Each cited step opened, with the request of its turn, within a character budget. */
 function stepEvidence(store: SessionStore, record: CommitRecord, budgetChars: number, ignored: IgnoredSession[]): { evidence: string[]; skipped: number } {
@@ -84,28 +82,27 @@ function stepEvidence(store: SessionStore, record: CommitRecord, budgetChars: nu
   return { evidence, skipped: new Set(steps.map(step => `${step.session}:${step.position}`)).size - seen.size };
 }
 
-/** The prompt. `explore` tells the writer to read the sessions' windows with the ledger tool;
+/** The prompt. `explore` tells the writer to read the sessions back from their last points with the ledger tool;
  * without it, the writer uses only the steps handed to it and no tools. */
 export function guidePrompt(store: SessionStore, record: CommitRecord, explore = false, extra = '', ignored: IgnoredSession[] = []): string {
-  const list = turnItems(record, ignored);
+  const list = sessionItems(record, ignored);
   const { evidence, skipped } = stepEvidence(store, record, explore ? EXPLORE_EVIDENCE_CHARS : EVIDENCE_CHARS, ignored);
   const sessions = record.sessions.filter(session => !ignored.some(entry => entry.session === session.id)).map(session => `- ${session.id} (${session.harness}) · made ${session.positions.join(', ')}`
-    + (session.turns ? ` · window ${turns(session.turns)}` : ''));
-  const since = record.window?.since ? `since the person's previous commit on this branch (${record.window.since.commit.slice(0, 12)})` : 'from the start of each session';
+    + (lastPoint(session) ? ` · last point t${lastPoint(session)}` : ''));
   return [
-    `${GUIDE_OPENING} Point them to the turns that matter and say what each did and why, in plain words.`,
+    `${GUIDE_OPENING} Say what each session did for this commit and why, in plain words, and point them to the turns that show it.`,
     'Rules:',
     explore
       ? '- Use only what the recordings show. Never guess intent they do not show; say "the recording does not say why" instead.'
       : '- Use only the evidence below. Never guess intent the evidence does not show; say "the record does not say why" instead.',
     '- Cite turns only, never a single call, exactly as [t3 7e1f2a3b]: a turn, a space, the session\'s first characters as written below.',
     explore
-      ? '- Cite only the sessions listed under "Sessions", and only turns inside each one\'s window.'
+      ? '- Cite only the sessions listed under "Sessions", and only turns up to each one\'s last point: what came after is not part of this commit.'
       : '- Cite only turns that appear below.',
-    '- Each item is one turn of the work. For an item marked "not recorded", say that no recording explains it.',
+    '- Each item is one session behind the commit. For an item marked "not recorded", say that no recording explains it.',
     explore
-      ? '- One or two short sentences per item: what a reviewer should know. A minor turn needs only a few words. Output only the guide, nothing before or after it.'
-      : '- One or two short sentences per item: what a reviewer should know. A minor turn needs only a few words. Do not use tools. Output only the guide, nothing before or after it.',
+      ? '- A few short sentences per item, citing the turns they come from: what a reviewer should know. Output only the guide, nothing before or after it.'
+      : '- A few short sentences per item, citing the turns they come from: what a reviewer should know. Do not use tools. Output only the guide, nothing before or after it.',
     // The person's own words (wisdom.yaml guides.extra), after Wisdom's rules, never instead of them.
     ...(extra.trim() ? [`- Also, as the person asks: ${extra.trim()}`] : []),
     ...(explore ? [
@@ -114,13 +111,13 @@ export function guidePrompt(store: SessionStore, record: CommitRecord, explore =
       '- {"capture":"<session id>","glance":true} shows the session\'s turns: each request, its calls, the files changed.',
       '- {"capture":"<session id>","open":"t5/c2"} opens one call; "t5" opens a whole turn, which can be very long.',
       '- Read as little as you can: glance first, then open single calls, and a whole turn only when nothing smaller answers.',
-      `The steps that made the commit are opened for you below. The reasons for a change often sit in an earlier turn than the edit, so glance at each session before you write, and open what explains the work in its window. Read only inside the windows: the work ${since} up to this commit.`,
-      'Look in the windows for three things a reviewer needs and the edits alone do not show:',
+      `The steps that made the commit are opened for you below. The reasons for a change often sit in an earlier turn than the edit, so glance at each session before you write, start at its last point (the last turn begun when the commit was made), and read back as far as you need to explain the work. People often discuss for many turns and then only say "go ahead". Earlier turns can also be about other work: leave that out.`,
+      'Look for three things a reviewer needs and the edits alone do not show:',
       '- where the agent did not do what was asked, or did it differently: it refused part of a request, changed the approach, left something out, or said a request was wrong. Never restate a request as done when the recording shows it was not.',
       '- reasons given in other turns: an earlier answer, a plan, or an error that explains a later edit.',
-      '- tests or checks run in the window: the command, and what it reported (passed, failed, how many), or that none was run.',
+      '- tests or checks run for this work: the command, and what it reported (passed, failed, how many), or that none was run.',
       '',
-      '## Sessions',
+      '## Sessions to read',
       ...sessions,
     ] : []),
     '',
@@ -129,13 +126,14 @@ export function guidePrompt(store: SessionStore, record: CommitRecord, explore =
     '## Summary',
     '<one to three sentences: what this commit does>',
     '',
-    '## Turns',
-    ...list.flatMap(item => [`- ${item.key} · ${item.label}`, item.recorded ? '  <what it did and why>' : '  <that no recording explains it>']),
+    '## Sessions',
+    ...list.flatMap(item => [`- ${item.key} · ${item.label}`, item.recorded ? '  <what it did for this commit and why, with citations>' : '  <that no recording explains it>']),
     '',
     '## Beyond the edits',
-    `Departed from the request: <where the agent did not do what was asked or did it differently, with citations; or "none ${explore ? 'found in the window' : 'shown in the evidence'}">`,
+    `Departed from the request: <where the agent did not do what was asked or did it differently, with citations; or "none ${explore ? 'found in what was read' : 'shown in the evidence'}">`,
     'Reasons from other turns: <reasons stated in turns other than the edits, with citations; or "none">',
-    `Tests run: <each test or check run, its command and result, with citations; or "none ${explore ? 'in the window' : 'shown in the evidence'}">`,
+    `Tests run: <each test or check run, its command and result, with citations; or "none ${explore ? 'found in what was read' : 'shown in the evidence'}">`,
+    ...(explore ? ['Read back to: <for each session, the earliest turn you opened, with its citation>'] : []),
     '',
     `Commit ${record.commit.sha.slice(0, 12)}: ${record.commit.subject}`,
     '',
@@ -192,7 +190,7 @@ function writerCommand(policy: Policy | undefined, dataDir: string): Writer | un
   const config = path.join(os.tmpdir(), `wisdom-guide-mcp-${process.pid}.json`);
   const args = ['-p', '--model', model, '--output-format', 'json', '--no-session-persistence', '--tools', '', '--strict-mcp-config',
     '--mcp-config', config, '--allowedTools', 'mcp__wisdom__ledger', '--max-turns', String(turns)];
-  return { name: `${model} via Claude Code, reading the sessions' windows`, explore: true, run: prompt => {
+  return { name: `${model} via Claude Code, reading the sessions back from their last points`, explore: true, run: prompt => {
     fs.writeFileSync(config, JSON.stringify({ mcpServers: { wisdom: { command: process.execPath, args: [bin, 'mcp', '--data', dataDir] } } }));
     try {
       const result = spawnSync(claude.command, [...claude.args, ...args], { ...options, input: prompt });
@@ -218,7 +216,7 @@ export function writeGuide(store: SessionStore, record: CommitRecord, dataDir: s
   const stores = (id: string) => ids().includes(id) ? store : undefined;
   const left = ignored.length ? { ignored } : {};
   if (!model) {
-    const text = plainGuide(record, stores, ignored);
+    const text = plainGuide(record, ignored);
     return { guide: { text, writtenAt: new Date().toISOString(), writer: PLAIN_WRITER, problems: checkGuide(text, record, stores, ids, ignored), derived: true, ...left } };
   }
   // A team's own writer runs only once this person trusted its exact text (wisdom team trust).
@@ -233,8 +231,8 @@ export function writeGuide(store: SessionStore, record: CommitRecord, dataDir: s
     if (output.costUsd !== undefined) costUsd = (costUsd ?? 0) + output.costUsd;
     if (output.failed || !output.text) return { missing: `the guide writer failed: ${output.failed ?? 'no output'}` };
     // Items the model never reached are filled from the record, so a big commit's guide covers
-    // every turn; only what the model wrote wrong (a citation of no real step) is asked again.
-    ({ text, filled, items: count } = fillFromPlain(citeTurns(clean(output.text)), record, stores, ignored));
+    // every session; only what the model wrote wrong (a citation of no real step) is asked again.
+    ({ text, filled, items: count } = fillFromPlain(citeTurns(clean(output.text)), record, ignored));
     text = text.trimEnd() + '\n' + notRead(record, ignored);
     problems = checkGuide(text, record, stores, ids, ignored);
     if (!problems.length) break;

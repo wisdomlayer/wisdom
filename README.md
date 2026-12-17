@@ -130,7 +130,7 @@ New in 0.6.0.
 
 `wisdom glance --commit HEAD` lists each piece of a commit with the recorded step that made it, and says `not recorded` for anything no session explains. Start from `git blame` and you get from a line of code to the turn that wrote it. Wisdom keeps that answer for each commit you make while it runs, in your own `.git`, never on a branch.
 
-Each commit with agent work can also get a short **guide**: what changed and why, citing the steps. Outside team mode, Wisdom builds a plain one from the record each time you read it; `wisdom guide model on` has a cheap model (Claude Haiku through your own Claude Code) read the sessions since your last commit and write it.
+Each commit with agent work can also get a short **guide**: what changed and why, citing the steps. Outside team mode, Wisdom builds a plain one from the record each time you read it; `wisdom guide model on` has a cheap model (Claude Haiku through your own Claude Code) read the sessions, back from where the commit was made, and write it.
 
 `wisdom view commits` shows the same in the browser: what landed on main and how, your other branches, each commit with its pieces, guide and sessions, and a session's turns down to the chat view. Every status is checked again against your recordings, and the page follows along live as you or an agent commit, amend or rebase. More in [Commits on this machine](docs/usage.md#commits-on-this-machine).
 

@@ -67,10 +67,10 @@ export function SessionItem({ s, open, opening, here, manifest }: { s: SessionSu
             ? <div className="muted">A teammate&apos;s session, not fetched here yet: the record is as it is on the remote. <code>wisdom team fetch</code> brings the sessions behind the branches you have.</div>
             : <div className="t-bad">Not {PLACE.on}: a record names this session, but this build does not have it. Its turns can&apos;t be read here.</div>)}</div>
         {!missing && shown && (listing ? listing.turnList.map(t => {
-          const cited = t.cited.length > 0 && (!here || t.cited.some(isHere));
+          const ends = (t.ends ?? []).filter(sha => !here || isHere(sha));
           const picked = opening?.from !== undefined && t.turn >= opening.from && t.turn <= opening.to!;
           return (
-            <TurnLine key={t.turn} s={s} turn={t.turn} request={t.request} cited={t.cited} classes={`${cited ? 'cited' : ''} ${picked ? 'picked' : ''} ${picked && t.turn === opening!.from ? 'pick-first' : ''}`}
+            <TurnLine key={t.turn} s={s} turn={t.turn} request={t.request} cited={t.cited} ends={ends} classes={`${ends.length ? 'cited' : ''} ${picked ? 'picked' : ''} ${picked && t.turn === opening!.from ? 'pick-first' : ''}`}
               open={opening?.turn === t.turn} isHere={isHere} manifest={manifest} />
           );
         }) : !(listingPath in manifest.files) ? <p className="small muted" style={{ padding: '8px 12px', margin: 0 }}>This build has no turn text for this session.</p>
@@ -80,10 +80,10 @@ export function SessionItem({ s, open, opening, here, manifest }: { s: SessionSu
   );
 }
 
-function TurnLine({ s, turn, request, cited, classes, open, isHere, manifest }: { s: SessionSummary; turn: number; request: string; cited: string[]; classes: string;
+function TurnLine({ s, turn, request, cited, ends, classes, open, isHere, manifest }: { s: SessionSummary; turn: number; request: string; cited: string[]; ends: string[]; classes: string;
   open?: boolean; isHere: (sha: string) => boolean; manifest: Manifest }) {
   const [shown, setShown] = useState(!!open);
-  const tag = !cited.length ? <span className="tag none">no commit</span> : <span className={`tag ${cited.some(isHere) ? 'this' : ''}`}>{short(cited.find(isHere) ?? cited[0])}{cited.length > 1 ? ` +${cited.length - 1}` : ''}</span>;
+  const tag = ends.length > 0 && <span className={`tag ${ends.some(isHere) ? 'this' : ''}`} title={`The last point of ${ends.map(short).join(', ')}`}>◆ {short(ends[0])}{ends.length > 1 ? ` +${ends.length - 1}` : ''}</span>;
   return (
     <details className={`tp ${classes}`} open={open} onToggle={e => setShown((e.target as HTMLDetailsElement).open)}>
       <summary><code>t{turn}</code><span className="req">{request}</span>{tag}</summary>
