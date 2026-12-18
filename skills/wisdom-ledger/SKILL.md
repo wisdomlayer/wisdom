@@ -51,12 +51,17 @@ with `wisdom open t1/c1 --capture 7e1f2a3b`. `not recorded` means no recording e
 piece; `changed outside any recorded step` means a session saw it change while no tool ran.
 Both deserve a look in a review.
 
-A commit with agent work also has a **guide**, shown under the pieces: one entry per turn that made
-part of it, citing turns as `[t2 7e1f2a3b]` (guides from before 0.6.2 cite steps, `[t3/c2 7e1f2a3b]`).
+A commit is a checkpoint. Each session line of `--commit` ends `last point t12`: the last turn begun when
+the commit was made. Everything before it, back to the session's start, is the commit's history. The steps
+say which call wrote the code; the reasons are usually in the discussion before it, so start at the last
+point and read back as far as the question needs. Earlier turns can also be about other work.
+
+A commit with agent work also has a **guide**, shown under the pieces: one entry per session behind it,
+citing turns as `[t12 7e1f2a3b]` (older guides have one entry per turn or per piece).
 It is derived, not evidence. A model's guide (`guide · written by claude-haiku-5-5 …`) explains what
-and why; Wisdom checked that its citations exist and sit in the commit's window, not that it is
-right, so open the turns it cites before you rely on it. A plain guide (`… no model`) only names each
-turn and quotes its request. `## Not read` lists sessions left out, with Wisdom's count of what each
+and why; Wisdom checked that its citations exist and are not after the last point, not that it is
+right, so open the turns it cites before you rely on it. A plain guide (`… no model`) only says where
+to start. `## Not read` lists sessions left out, with Wisdom's count of what each
 made: open them too if that count matters. Committing needs nothing from you: guides are written
 by themselves. Run `wisdom guide <commit>` only when the person asks; add `--model` only when they
 ask for a model (it runs on their account), and `--ignore "<session>: <reason>"` only for a session

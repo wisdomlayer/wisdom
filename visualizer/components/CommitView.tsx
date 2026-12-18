@@ -170,23 +170,17 @@ function Guide({ commit }: { commit: Commit }) {
 function Sessions({ commit, index, manifest, onSelect }: { commit: Commit; index: Index; manifest: Manifest; onSelect: (key?: string) => void }) {
   const listings = useMany<SessionTurns>(commit.sessionsNamed.map(s => `${sessionPath(s.key)}/index.json`).filter(path => path in manifest.files));
   if (!commit.sessionsNamed.length) return <p className="small muted">No session points to this commit.</p>;
-  // A commit on main made from others stands for them: their turns are "this commit" here.
-  const self = new Set([commit.sha, ...(commit.from && commit.from.how !== 'amend' ? commit.from.commits : [])]);
   return (
     <>
-      <p className="small muted" style={{ margin: 0 }}>Every turn, tagged by the commit that points to it · click a turn to read it in the panel</p>
-      {commit.sessionsNamed.map(s => <SessionBlock key={s.key} s={s} commit={commit} self={self} summary={index.sessions.find(x => x.key === s.key)}
+      <p className="small muted" style={{ margin: 0 }}>Everything before the last point is this commit&apos;s history · click a turn to read it in the panel</p>
+      {commit.sessionsNamed.map(s => <SessionBlock key={s.key} s={s} summary={index.sessions.find(x => x.key === s.key)}
         listing={listings?.find(l => l?.key === s.key)} onSelect={onSelect} />)}
     </>
   );
 }
 
-function SessionBlock({ s, commit, self, summary, listing, onSelect }: { s: CommitSession; commit: Commit; self: Set<string>;
-  summary?: Index['sessions'][number]; listing?: SessionTurns; onSelect: (key?: string) => void }) {
-  // The turns this commit's pieces name, or the record's window.
-  const mine = new Set(commit.files.flatMap(f => f.pieces.flatMap(p => p.steps.filter(x => x.session === s.key && x.turn).map(x => x.turn!))));
-  if (s.turns) for (let t = s.turns[0]; t <= s.turns[1]; t++) mine.add(t);
-  const window = mine.size ? `t${Math.min(...mine)}${mine.size > 1 ? `–t${Math.max(...mine)}` : ''}` : '';
+function SessionBlock({ s, summary, listing, onSelect }: { s: CommitSession; summary?: Index['sessions'][number]; listing?: SessionTurns; onSelect: (key?: string) => void }) {
+  const point = s.lastPoint ? `t${s.lastPoint}` : undefined;
   return (
     <div className="sess">
       <header>
@@ -195,18 +189,17 @@ function SessionBlock({ s, commit, self, summary, listing, onSelect }: { s: Comm
         <button className="pos" onClick={() => onSelect(`session:${s.key}`)}>In the panel ›</button>
       </header>
       {!s.present ? (
-        <div className="tline" style={{ cursor: 'default' }}><code></code><span className={`req ${s.notFetched ? 'muted' : 't-bad'}`}>The record says this commit came from {window || 'it'}; {s.notFetched ? <>wisdom team fetch brings their text.</> : <>their text can&apos;t be read here.</>}</span><span /></div>
+        <div className="tline" style={{ cursor: 'default' }}><code></code><span className={`req ${s.notFetched ? 'muted' : 't-bad'}`}>The record puts this commit&apos;s last point {point ? `at ${point}` : 'in this session'}; {s.notFetched ? <>wisdom team fetch brings their text.</> : <>their text can&apos;t be read here.</>}</span><span /></div>
       ) : listing ? listing.turnList.map(t => {
-        const here = t.cited.some(c => self.has(c)) || mine.has(t.turn);
-        const other = t.cited.find(c => !self.has(c));
+        const here = t.turn === s.lastPoint;
         return (
           <div key={t.turn} className={`tline ${here ? 'here' : ''}`} onClick={() => onSelect(`turn:${s.key}#${t.turn}`)}>
             <code>t{t.turn}</code><span className="req">{t.request}</span>
-            {here ? <span className="tag this">this commit</span> : other ? <span className="tag">{short(other)}</span> : <span className="tag none">no commit</span>}
+            {here ? <span className="tag this" title="The last turn begun when the commit was made">◆ last point</span> : <span />}
           </div>
         );
       }) : (
-        <div className="tline" style={{ cursor: 'default' }}><code></code><span className="req muted">This commit points to {window || 'no turn'}; this build has no turn text for the session.</span><span /></div>
+        <div className="tline" style={{ cursor: 'default' }}><code></code><span className="req muted">This commit&apos;s last point is {point ?? 'not known'}; this build has no turn text for the session.</span><span /></div>
       )}
     </div>
   );

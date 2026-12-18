@@ -6,7 +6,7 @@
 import type { SessionStore } from '../storage/store.js';
 import { positioner } from '../read/discovery.js';
 import { wisdomVersion } from '../setup/doctor.js';
-import { toRecord, windowStart, windowTurns, workFor, type CommitInfo, type CommitRecord, type Target } from '../team/commits.js';
+import { historyTurns, toRecord, workFor, type CommitInfo, type CommitRecord, type Target } from '../team/commits.js';
 
 /** A commit's record, worked out from this store's recordings. `target` defaults to the
  * commit against its first parent; `made` says whether it is kept at commit time or only shown. */
@@ -16,15 +16,10 @@ export function attribute(captures: SessionStore, version: number, project: stri
   const files = workFor(captures, version, project, target);
   const record = toRecord(files, positioner(captures, version), id => captures.get(id).manifest.harness,
     { commit, made: extra.made, madeAt: new Date().toISOString(), wisdomVersion: wisdomVersion(), recorder: extra.recorder });
-  // A record kept at commit time names the window its guide covers: since this person's
-  // previous commit on the branch, and each session's turns inside it.
-  if (extra.made !== 'now' && extra.recorder && record.sessions.length) {
-    const since = windowStart(project, extra.recorder, commit.parent);
-    record.window = { ...(since ? { since } : {}), until: commit.committedAt };
-    for (const session of record.sessions) {
-      const turns = windowTurns(captures, session.id, since ? Date.parse(since.at) : undefined, target.until, session.positions);
-      if (turns) session.turns = turns;
-    }
+  // The commit is a checkpoint in each session: its history there ends at the last turn begun by then.
+  for (const session of record.sessions) {
+    const turns = historyTurns(captures, session.id, target.until, session.positions);
+    if (turns) session.turns = turns;
   }
   return record;
 }

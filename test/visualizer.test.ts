@@ -102,6 +102,23 @@ test('a commit someone else rewrote shows the work of the commits it came from, 
   for (const commit of build()) assert.deepEqual(paths(commit), ['s.ts']);
 });
 
+test('a commit made from several others ends, in each session, at the latest of their last points, whatever their order', () => {
+  const f = fixture();
+  // g1 and g2 were squashed into s124; here one session made both.
+  const keep = (sha: string, turn: number, turns: [number, number]) => setRef(f.dir, recordRef(sha), commitFiles(f.dir, { 'record.json': JSON.stringify({
+    kind: 'wisdom-commit-record', version: 1, commit: { sha, subject: 'g', committedAt: '2026-11-20T10:00:00Z', tree: '' }, made: 'commit', madeAt: 'x', wisdomVersion: 'test', recorder: 'r1',
+    steps: [{ session: 's1', position: `t${turn}/c1`, attribution: 'observed-during-tool', before: null, after: sha }],
+    files: [{ path: `${turn}.ts`, operation: 'create', added: 1, removed: 0, complete: true, chain: [0], pieces: [{ header: '@@', steps: [0], unexplained: 0 }] }],
+    sessions: [{ id: 's1', harness: 'pi', recorder: 'r1', positions: [`t${turn}/c1`], turns }] }) }, 'record'));
+  for (const [one, two] of [[[1, 2], [2, 7]], [[2, 7], [1, 2]]] as [number, number][][]) {
+    keep(f.g1, 1, one); keep(f.g2, 2, two);
+    const files = buildData(input(f.dir, 'team'));
+    const named = (sha: string) => (files.get(`commit/${sha}.json`) as C.Commit).sessionsNamed.map(s => [s.key, s.lastPoint]);
+    assert.deepEqual(named(f.s124), [['r1/s1', 7]]);
+    assert.deepEqual([named(f.g1), named(f.g2)], [[['r1/s1', one[1]]], [['r1/s1', two[1]]]]);
+  }
+});
+
 test('local mode gives every branch its own page, and the build is written whole with its manifest', () => {
   const f = fixture();
   const build = input(f.dir, 'local');

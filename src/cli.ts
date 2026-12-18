@@ -920,8 +920,8 @@ async function teamCommand(command: string, args: string[], values: { remote?: s
     if (action === 'model') {
       setModel(dataDir, session === 'on');
       if (team) {
-        console.log(session === 'on' ? `A model writes the guides of your commits with agent work, reading their sessions since your previous commit (${guideModel(project)} through your Claude Code, unless wisdom-team.yaml names another writer). A push waits for guides still being written. Stop it with: wisdom guide model off`
-          : 'No model writes your commit guides: Wisdom writes a plain one from each commit\'s record, naming the turns that made it and quoting what was asked in each. It costs nothing and does not explain why beyond those requests. For one commit, before you push it: wisdom guide <commit> --model');
+        console.log(session === 'on' ? `A model writes the guides of your commits with agent work, reading their sessions back from where each commit was made (${guideModel(project)} through your Claude Code, unless wisdom-team.yaml names another writer). A push waits for guides still being written. Stop it with: wisdom guide model off`
+          : 'No model writes your commit guides: Wisdom writes a plain one from each commit\'s record, naming the sessions behind it and where to start reading back in each. It costs nothing and does not say why. For one commit, before you push it: wisdom guide <commit> --model');
         return 0;
       }
       if (session === 'off') {

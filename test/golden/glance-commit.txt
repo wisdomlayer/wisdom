@@ -7,17 +7,17 @@ a.ts · modify · +1 −1
     @@ -2,1 +2,1 @@  t2/c1 in session golden-s
 
 sessions
-    golden-session-1  claude-code  t2/c1 · window t1–t2
-    window: from the start of these sessions (no earlier commit of yours on this branch), up to this commit
+    golden-session-1  claude-code  t2/c1 · last point t2
+    Everything before a last point is this commit's history: start there and read back.
 
 To read a step, open its position in its session, such as {"capture":"golden-s","open":"t2/c1"}.
 
 guide · plain, built from the record now, no model · derived, not evidence · not stored; a model guide on request: wisdom guide <commit> --model
     ## Summary
-    two says TWO. Written by Wisdom from the commit's record, without a model: the turns that made it and what was asked in each. It does not say why beyond those requests.
+    two says TWO. Written by Wisdom from the commit's record, without a model: the sessions behind it, each with its last point, the last turn begun when the commit was made. It does not say why: everything before a last point is the history to read.
 
-    ## Turns
-    - t2 in session golden-s · 1 piece in a.ts
-      Made in [t2 golden-s] (claude-code). Asked: "Make two say TWO.".
+    ## Sessions
+    - session golden-s · claude-code · last point t2
+      Start at [t2 golden-s] and read back.
 
 complete · 21 lines

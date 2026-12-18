@@ -333,15 +333,17 @@ export interface CommitSession {
   present: boolean;
   /** Local: a teammate's session not fetched here yet; not a fault (`wisdom team fetch` brings it). */
   notFetched?: true;
-  /** The turns inside the record's window, first and last. */
-  turns?: [number, number];
+  /** The commit's last point in this session, a turn number: the last turn begun when the commit was
+   * made. Everything before it is the commit's history. Absent when no turn is known. */
+  lastPoint?: number;
 }
 
 // ---------- session/<key>/index.json and t<N>.json ----------
 
 export interface SessionTurns extends SessionSummary {
-  /** Every turn in recorded order; `cited`: the commits citing a step in it. */
-  turnList: { turn: number; request: string; at: string; cited: string[] }[];
+  /** Every turn in recorded order; `cited`: the commits citing a step in it;
+   * `ends`: the commits whose last point it is, absent when there are none. */
+  turnList: { turn: number; request: string; at: string; cited: string[]; ends?: string[] }[];
 }
 
 /** Where a session's files are: `session/<recorder>/<id>/` (key parts made safe for a path). */

@@ -399,13 +399,12 @@ export interface RecordFile {
   restored?: number[];
 }
 export interface RecordSession { id: string; harness: string; recorder?: string; positions: string[];
-  /** The session's turns inside the record's window, first and last (t4–t9 is [4, 9]): what the
-   * guide writer may read. Its own steps are always inside, even when they came earlier. */
+  /** The commit's history in this session (policy 6.6): from its first turn to its last point, the
+   * last turn begun when the commit was made ([1, 9] ends at t9). Records kept before 0.11 start at
+   * the person's previous commit instead; readers use the end only (`lastPoint`). */
   turns?: [number, number] }
-/** The stretch of work a commit's guide covers: from this person's previous commit on this
- * branch (the newest earlier commit this data folder kept a record of, so never a pulled one)
- * up to this commit. With no such commit, `since` is absent and the sessions are read from
- * their start. */
+/** Only on records kept before 0.11, whose guides covered the work since the person's previous
+ * commit on the branch. Nothing reads it any more. */
 export interface RecordWindow { since?: { commit: string; at: string }; until: string }
 /** A session left out of a guide (wisdom guide --ignore), and the reason given with the command. */
 export interface IgnoredSession { session: string; reason: string }
@@ -442,43 +441,29 @@ export interface CommitRecord {
   steps: RecordStep[];
   files: RecordFile[];
   sessions: RecordSession[];
-  /** What the guide covers; set on records kept at commit time. */
+  /** Only on records kept before 0.11. */
   window?: RecordWindow;
   guide?: RecordGuide;
   /** Why there is no guide, when its writer failed or was not there. */
   guideMissing?: string;
 }
 
-/** Where the guide's window starts: the newest commit before this one, following the branch's
- * first parents, whose record this data folder (`recorder`) kept. A pulled commit has no such
- * record here, so the window never reaches back into a teammate's work. */
-export function windowStart(project: string, recorder: string, parent: string | undefined): RecordWindow['since'] {
-  if (!parent) return undefined;
-  const records = commitData(project).records;
-  const kept = new Set(records.list('own').keys());
-  if (!kept.size) return undefined;
-  for (const sha of gitText(project, ['rev-list', '--first-parent', '--max-count=1000', parent]).split('\n')) {
-    if (!kept.has(sha)) continue;
-    let found: CommitRecord | undefined;
-    try { found = JSON.parse(records.read('own', sha)?.toString('utf8') ?? 'null') ?? undefined; } catch { found = undefined; }
-    if (found?.recorder === recorder) return { commit: sha, at: found.commit.committedAt };
-  }
-  return undefined;
-}
-
-/** A session's turns inside the window: from the turn under way when the window opened to the
- * last turn begun by the commit, widened to hold the steps the record cites. */
-export function windowTurns(store: SessionStore, id: string, since: number | undefined, until: number, positions: string[]): [number, number] | undefined {
+/** A session's turns that are a commit's history: from its first turn to the last one begun when the
+ * commit was made, `until`, or to a later one the record cites. */
+export function historyTurns(store: SessionStore, id: string, until: number, positions: string[]): [number, number] | undefined {
   const starts = store.database.records("capture_id=? AND type='input'", [id], 'ORDER BY seq')
     .filter(r => !r.agentId && !r.internalAgent).map(r => Date.parse(r.observedAt));
   if (!starts.length) return undefined;
-  let from = since === undefined ? 1 : Math.max(1, starts.findLastIndex(at => at <= since) + 1);
-  let to = Math.max(1, starts.findLastIndex(at => at <= until + SLACK_MS) + 1);
-  for (const position of positions) {
-    const turn = Number(/^t(\d+)/.exec(position)?.[1]);
-    if (turn) { from = Math.min(from, turn); to = Math.max(to, turn); }
-  }
-  return [from, Math.max(from, to)];
+  return [1, Math.max(1, starts.findLastIndex(at => at <= until + SLACK_MS) + 1, ...citedTurns(positions))];
+}
+
+const citedTurns = (positions: string[]) => positions.flatMap(position => Number(/^t(\d+)/.exec(position)?.[1]) || []);
+
+/** A commit is a checkpoint in each session behind it (policy 6.6): its last point there, as a turn
+ * number. Everything before it, back to the session's start, is the commit's history. A record with
+ * no turns kept falls back to the last turn it cites; undefined when it cites none. */
+export function lastPoint(session: Pick<RecordSession, 'turns' | 'positions'>): number | undefined {
+  return session.turns?.[1] ?? (Math.max(0, ...citedTurns(session.positions)) || undefined);
 }
 
 /** Recorded steps an agent's tool call made: what makes a commit "agent work". */

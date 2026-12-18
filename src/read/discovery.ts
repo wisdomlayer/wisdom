@@ -6,7 +6,7 @@ import { betterResult, conversation, type Change, type Subagent, type TurnItem }
 import { nameOne } from './names.js';
 import { SearchIndex, type KeptTurn, type SearchHit, type SearchQuery, type SearchSession, type SearchTurn } from './search.js';
 import { adapter, sessionPlace } from '../harnesses/index.js';
-import { agentWork, explainsAll, projectOf, readCommit, type CommitRecord, type RecordStep } from '../team/commits.js';
+import { agentWork, explainsAll, lastPoint, projectOf, readCommit, type CommitRecord, type RecordStep } from '../team/commits.js';
 import { attribute } from '../commit-rules/attribution.js';
 import { sessionItems, type AssembledTurn } from '../session-model/session.js';
 import { sessionLinks } from '../session-model/links.js';
@@ -850,12 +850,10 @@ export function renderRecord(record: CommitRecord, version: number | undefined, 
     const order = (a: string, b: string) => { const [x, y] = [rank(a), rank(b)]; return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; };
     for (const [id, positions] of used) {
       const known = record.sessions.find(s => s.id === id);
-      const window = known?.turns ? ` · window ${known.turns[0] === known.turns[1] ? `t${known.turns[0]}` : `t${known.turns[0]}–t${known.turns[1]}`}` : '';
-      lines.push(`${INDENT}${nameOf(id) ?? id}  ${harnessOf(id) ?? known?.harness ?? '?'}  ${[...positions].sort(order).join(', ')}${window}`);
+      const point = known && lastPoint(known);
+      lines.push(`${INDENT}${nameOf(id) ?? id}  ${harnessOf(id) ?? known?.harness ?? '?'}  ${[...positions].sort(order).join(', ')}${point ? ` · last point t${point}` : ''}`);
     }
-    if (record.window) lines.push(`${INDENT}window: ${record.window.since
-      ? `since ${yours ? 'your' : 'the recorder\'s'} previous commit on this branch, ${record.window.since.commit.slice(0, 12)} (${minute(new Date(record.window.since.at).toISOString())})`
-      : `from the start of these sessions (no earlier commit of ${yours ? 'yours' : 'the recorder\'s'} on this branch)`}, up to this commit`);
+    lines.push(`${INDENT}Everything before a last point is this commit's history: start there and read back.`);
     const [id, [at]] = [...used][0];
     lines.push('', `To read a step, open its position in its session, such as ${JSON.stringify({ capture: nameOf(id) ?? short(id), open: at })}.`);
   }
@@ -867,7 +865,7 @@ export function renderRecord(record: CommitRecord, version: number | undefined, 
   } else if (record.guideMissing) lines.push('', `guide · none: ${record.guideMissing}`);
   else if (local && stores && agentWork(record)) {
     lines.push('', `guide · plain, built from the record now, no model · derived, not evidence · not stored; a model guide on request: wisdom guide ${commit.sha.slice(0, 12)} --model`);
-    for (const line of plainGuide(record, lookup!).replace(/\s+$/, '').split(/\r?\n/)) lines.push(line ? INDENT + line : '');
+    for (const line of plainGuide(record).replace(/\s+$/, '').split(/\r?\n/)) lines.push(line ? INDENT + line : '');
   }
   return lines;
 }
