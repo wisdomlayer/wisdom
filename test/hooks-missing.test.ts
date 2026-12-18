@@ -153,7 +153,7 @@ test('any command puts the hooks back, team hooks is gone, disconnect takes them
     assert.equal(connected.status, 0, connected.stderr);
     assert.match(connected.stdout, /This repo is in team mode/);
     assert.ok(hookStates(me.dir, me.data).every(hook => hook.state === 'ok'));
-  } finally { spawnSync(process.execPath, [bin, 'daemon', 'stop', '--cwd', path.join(root, 'me')], { windowsHide: true }); fs.rmSync(root, { recursive: true, force: true }); }
+  } finally { spawnSync(process.execPath, [bin, 'daemon', 'stop', '--cwd', path.join(root, 'me')], { windowsHide: true }); fs.rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }); }
 });
 
 test('a team file that came with a pull: doctor says so, and once the hooks are in, the next push sends the commits made before', { skip: !hasGit }, async () => {
