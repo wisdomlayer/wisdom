@@ -51,12 +51,17 @@ with `wisdom open t1/c1 --capture 7e1f2a3b`. `not recorded` means no recording e
 piece; `changed outside any recorded step` means a session saw it change while no tool ran.
 Both deserve a look in a review.
 
-A commit with agent work also has a **guide**, shown under the pieces: one entry per turn that made
-part of it, citing turns as `[t2 7e1f2a3b]` (guides from before 0.6.2 cite steps, `[t3/c2 7e1f2a3b]`).
+A commit is a checkpoint. Each session line of `--commit` ends `last point t12`: the last turn begun when
+the commit was made. Everything before it, back to the session's start, is the commit's history. The steps
+say which call wrote the code; the reasons are usually in the discussion before it, so start at the last
+point and read back as far as the question needs. Earlier turns can also be about other work.
+
+A commit with agent work also has a **guide**, shown under the pieces: one entry per session behind it,
+citing turns as `[t12 7e1f2a3b]` (older guides have one entry per turn or per piece).
 It is derived, not evidence. A model's guide (`guide · written by claude-haiku-5-5 …`) explains what
-and why; Wisdom checked that its citations exist and sit in the commit's window, not that it is
-right, so open the turns it cites before you rely on it. A plain guide (`… no model`) only names each
-turn and quotes its request. `## Not read` lists sessions left out, with Wisdom's count of what each
+and why; Wisdom checked that its citations exist and are not after the last point, not that it is
+right, so open the turns it cites before you rely on it. A plain guide (`… no model`) only says where
+to start. `## Not read` lists sessions left out, with Wisdom's count of what each
 made: open them too if that count matters. Committing needs nothing from you: guides are written
 by themselves. Run `wisdom guide <commit>` only when the person asks; add `--model` only when they
 ask for a model (it runs on their account), and `--ignore "<session>: <reason>"` only for a session
@@ -86,13 +91,18 @@ smallest proof, compare the final reply's claims with the evidence, and stop.
 - The last line says `complete`, or `limited · lines … · continue: {…}`. To continue, send
   that request exactly; it carries `from` and `at` (`--from` and `--at` in the shell). Never assume a limited answer is whole.
 - Every response states its `version`. Pass it as `at` to keep reading the same snapshot
-  while the session is still recording; omit it to see new evidence.
+  while the session is still recording; omit it to see new evidence. A session's status
+  and a commit's guide are not records, so they show as they are now.
 - `⤷` starts the continued piece of a line longer than 2,000 characters.
 - `thinking  redacted` means thinking happened but its text was not recorded.
   `not recorded` lists recording gaps. `no result recorded` and `outcome not recorded`
   mean exactly that; do not read them as success.
 - `in worktree bp3 (branch x)` on a change: its path is relative to that linked git worktree, not the project.
 - `in (harness notice)` is a message the harness wrote to wake the agent, not something a person asked.
+- `filtered by <name>: <what it left out> · open <position> --raw for all` under an item: a filter
+  left part of it out. Run that request with `--raw` when the left-out part could matter. A
+  filter runs only when asked for (`--filter test-failures`: a test run without its passing
+  lines) or switched on by the team.
 - `shared copy from …` in a glance header: a teammate's session, imported read-only. `[redacted by sender: …]`
   marks a value the sender removed, not something the agent wrote.
 - `share <share-id> · session <id> · …` under that line: a share, named by its share ID; `fetched for a commit · …`: the team's copy of a teammate's session, evidence for its commits. Use the name the list or error gives (a share ID, or `<recorder>/<id>`) to open one of several.

@@ -232,3 +232,24 @@ test('relative native source paths resolve against Pi cwd and do not become code
     assert(recovered.listRecords().some(r => r.role === 'user'));
   } finally { await daemon.close(); fs.rmSync(box.root, { recursive: true, force: true }); }
 });
+
+test('the session list at a version shows only the sessions that had begun by then', async () => {
+  const box = sandbox();
+  const daemon = await startDaemon(box.data, 0);
+  try {
+    const c = daemon.connection;
+    const { captureId: first } = await openSession(c, { harness: 'pi', sessionId: 'first-session', workspaceRoot: box.workspace, source: null });
+    await observeSession(c, first, obs('input', { data: { text: 'one' } }));
+    const before = (await call(c, '/ledger', { glance: true })).text as string;
+    const version = Number(/version (\d+)/.exec(before)![1]);
+    assert.match(before, /^sessions · 1, newest first/);
+    const { captureId: second } = await openSession(c, { harness: 'pi', sessionId: 'second-session', workspaceRoot: box.workspace, source: null });
+    await observeSession(c, second, obs('input', { data: { text: 'two' } }));
+
+    const pinned = (await call(c, '/ledger', { glance: true, at: version })).text as string;
+    assert.equal(pinned, before, 'the same version gives the same list');
+    const now = (await call(c, '/ledger', { glance: true })).text as string;
+    assert.match(now, /^sessions · 2, newest first/);
+    assert(now.includes('second-session'));
+  } finally { await daemon.close(); fs.rmSync(box.root, { recursive: true, force: true }); }
+});

@@ -1,0 +1,16 @@
+t2 · session golden-s · version 29 · 0 tokens
+in        Make two say TWO.
+
+c1  Edit a.ts · ok · 5 ms · → p1
+    input and output repeat p1 · open t2/c1 to read them
+reply (from hook)  Done.
+
+p1  a.ts · modify · +1 −1 · observed during c1
+    --- a.ts	
+    +++ a.ts	
+    @@ -1,2 +1,2 @@
+     one
+    -two
+    +TWO
+
+complete · 14 lines

@@ -14,9 +14,10 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { catFiles, git, listRefs, POLICY_FILE, recordRefs, refSafe } from '../team/gitrefs.js';
+import { catFiles, git, listRefs, POLICY_FILE, refSafe } from '../team/gitrefs.js';
+import { commitData } from '../commit-data/index.js';
 import { addedTo, followWith, loadLinks, withoutRewritten, type CommitLink, type LinkBasis, type LinkHow } from '../team/links.js';
-import { agentWork, explainsAll, type CommitRecord, type RecordStep } from '../team/commits.js';
+import { agentWork, explainsAll, lastPoint, type CommitRecord, type RecordStep } from '../team/commits.js';
 import { problemSummary } from '../team/plain.js';
 import { CONTRACT_VERSION, sessionPath } from './contract.js';
 import type * as C from './contract.js';
@@ -129,8 +130,9 @@ export function buildData(input: BuildInput): Map<string, unknown> {
   // another commit than the one it is kept under is not shown, as `glance --commit` does.
   // All read in one git process each: records, then links.
   const byCommit = new Map<string, CommitRecord>(), byId = new Map<string, CommitRecord[]>();
-  const kept = [...recordRefs(project)];
-  const recordBytes = catFiles(project, kept.map(([, ref]) => `${ref}:record.json`));
+  const records = commitData(project).records;
+  const kept = [...records.known()];
+  const recordBytes = records.atMany(kept.map(([, version]) => version));
   kept.forEach(([commit], k) => {
     try {
       const record = JSON.parse(recordBytes[k]?.toString('utf8') ?? 'null') as CommitRecord | null;
@@ -223,7 +225,10 @@ export function buildData(input: BuildInput): Map<string, unknown> {
         const notFetched = !here && !!input.here && !!s.recorder && s.recorder !== input.here.recorder && !input.here.deleted.has(`${s.recorder}/${refSafe(s.id)}`);
         if (!here) reasons.push({ code: notFetched ? 'session-not-fetched' : 'session-missing', session: key });
         const flag = notFetched ? { notFetched: true as const } : {};
-        if (!named.some(n => n.key === key)) named.push({ key, id: s.id, harness: here?.harness ?? s.harness, person: info.author, present: !!here, ...flag, ...(s.turns ? { turns: s.turns } : {}) });
+        // A commit made from several others ends, in each session, at the latest of their last points.
+        const point = lastPoint(s), before = named.find(n => n.key === key);
+        if (!before) named.push({ key, id: s.id, harness: here?.harness ?? s.harness, person: info.author, present: !!here, ...flag, ...(point ? { lastPoint: point } : {}) });
+        else if (point && point > (before.lastPoint ?? 0)) before.lastPoint = point;
         if (standIn) continue;
         const summary = sessions.get(key) ?? { key, id: s.id, harness: here?.harness ?? s.harness, person: info.author, title: here?.title ?? '',
           turns: here?.turns ?? 0, commits: [], lastActiveAt: here?.lastActiveAt ?? info.committedAt, path: sessionPath(key), ...flag };
@@ -451,12 +456,21 @@ export function buildData(input: BuildInput): Map<string, unknown> {
     const turns = cited.get(step.session) ?? cited.set(step.session, new Map()).get(step.session)!;
     (turns.get(step.turn) ?? turns.set(step.turn, new Set()).get(step.turn)!).add(commit.sha);
   }
+  const ends = new Map<string, Map<number, string[]>>();
+  for (const commit of commits.values()) if (!standIns.has(commit.sha)) for (const s of commit.sessionsNamed) {
+    if (!s.lastPoint) continue;
+    const turns = ends.get(s.key) ?? ends.set(s.key, new Map()).get(s.key)!;
+    (turns.get(s.lastPoint) ?? turns.set(s.lastPoint, []).get(s.lastPoint)!).push(commit.sha);
+  }
   if (evidence.turns) for (const s of sessions.values()) {
     const turns = evidence.turns(s.id, recorderOf.get(s.key));
     if (!turns.length) continue;
     const base = s.path;
     const citedBy = (turn: number) => [...cited.get(s.key)?.get(turn) ?? []];
-    const listing: C.SessionTurns = { ...s, turnList: turns.map(t => ({ turn: t.turn, request: t.request, at: t.at, cited: citedBy(t.turn) })) };
+    const listing: C.SessionTurns = { ...s, turnList: turns.map(t => {
+      const here = ends.get(s.key)?.get(t.turn);
+      return { turn: t.turn, request: t.request, at: t.at, cited: citedBy(t.turn), ...(here ? { ends: here } : {}) };
+    }) };
     files.set(`${base}/index.json`, listing);
     const version = evidence.version?.(s.id, recorderOf.get(s.key));
     for (const t of turns) files.set(`${base}/t${t.turn}.json`, new Later((): C.Turn => ({ session: s.key, turn: t.turn, at: t.at, request: t.request, items: t.items() }),
@@ -481,7 +495,7 @@ const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 export function writeData(dir: string, input: BuildInput, files: Map<string, unknown>): { manifest: C.Manifest; made: number; reused: number } {
   const head = git(input.project, ['rev-parse', input.main.ref]).toString('utf8').trim();
   const inputs: Record<string, string> = {};
-  for (const [ref, sha] of listRefs(input.project, 'refs/wisdom/')) inputs[ref] = sha;
+  for (const [name, version] of commitData(input.project).fingerprint()) inputs[name] = version;
   const tips = new Map([...listRefs(input.project, 'refs/heads/'), ...listRefs(input.project, 'refs/remotes/')]);
   for (const branch of [input.main, ...input.branches]) { const sha = tips.get(branch.ref); if (sha) inputs[branch.ref] = sha; }
 

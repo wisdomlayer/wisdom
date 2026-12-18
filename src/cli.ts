@@ -84,6 +84,9 @@ Read a session
                                   day on, from local midnight
   wisdom open <position> --capture <session>
                                   Read one turn, tool call or subagent, whole
+                                  --filter NAME: leave out what a filter names (test-failures:
+                                  a test run's passing lines), labelled where it did; --raw:
+                                  every item whole, even with filters the team switched on
                                   --from N, --at VERSION (glance and open): read from line N, at
                                   a fixed version; a limited reply names both
   wisdom view                     Print the address of every page there is
@@ -106,7 +109,8 @@ Team mode (a repository with wisdom-team.yaml; wisdom connect starts it)
                                   record and guide after it, and send both with your push. Any
                                   wisdom command puts them back if they go missing
   wisdom team trust               Read the commands wisdom-team.yaml runs on this machine (check,
-                                  guides.command) and let them run; asked again if one changes
+                                  guides.command) and the read filter files (filters.files,
+                                  .wisdom/filters/) and let them run; asked again if one changes
   wisdom team sync on|off         Whether git pull also brings the team's commit links and records
   wisdom team push                Send now what your next git push would send: your sessions and
                                   commit records
@@ -162,6 +166,7 @@ async function main(): Promise<void> {
       help: { type: 'boolean' }, version: { type: 'boolean' }, capture: { type: 'string' }, commit: { type: 'string' }, search: { type: 'string', multiple: true }, file: { type: 'string' }, since: { type: 'string' }, remote: { type: 'string' }, range: { type: 'string' }, from: { type: 'string' }, at: { type: 'string' },
       'claude-bin': { type: 'string' }, 'no-dashboard': { type: 'boolean' }, 'commit-map': { type: 'string' }, out: { type: 'string' }, redact: { type: 'boolean' }, 'keep-secrets': { type: 'boolean' }, json: { type: 'boolean' }, 'codex-bin': { type: 'string' }, 'trust-all-hooks': { type: 'boolean' }, source: { type: 'string' },
       public: { type: 'boolean' }, main: { type: 'string' }, model: { type: 'boolean' }, ignore: { type: 'string', multiple: true }, local: { type: 'boolean' }, team: { type: 'boolean' }, delete: { type: 'boolean' }, remove: { type: 'string' },
+      filter: { type: 'string', multiple: true }, raw: { type: 'boolean' },
       // Read only to say they are gone.
       'separate-login': { type: 'boolean' }, emit: { type: 'boolean' },
     } });
@@ -175,7 +180,7 @@ async function main(): Promise<void> {
     return;
   }
   // Run by Wisdom's own git hooks; never fails, so a hook never fails git.
-  if (command === 'githook') { if (first && values.data) runGitHook(first, positionals.slice(2), path.resolve(values.data)); return; }
+  if (command === 'githook') { if (first && values.data) await runGitHook(first, positionals.slice(2), path.resolve(values.data)); return; }
   // Started by `wisdom ask`, in a process of its own: runs one background harness.
   if (command === 'handoff-run') { if (first) await runBackgroundHarness(first); return; }
   const options: Record<string, string[]> = {
@@ -185,7 +190,7 @@ async function main(): Promise<void> {
     ask: ['cwd', 'port', 'source', 'claude-bin', 'codex-bin', 'trust-all-hooks'],
     share: ['cwd', 'port', 'out', 'redact', 'keep-secrets'], import: ['cwd', 'port', 'remove'], export: ['cwd', 'port', 'out', 'redact', 'keep-secrets'],
     clone: ['cwd', 'port', 'pi-entry', 'claude-bin', 'codex-bin', 'trust-all-hooks'],
-    glance: ['cwd', 'commit', 'search', 'file', 'since', 'from', 'at'], open: ['cwd', 'capture', 'from', 'at'],
+    glance: ['cwd', 'commit', 'search', 'file', 'since', 'from', 'at'], open: ['cwd', 'capture', 'from', 'at', 'filter', 'raw'],
     // check: `wisdom team check`'s earlier name, still run by the CI workflow of teams whose
     // file pins an earlier Wisdom (the reusable workflow calls one name for every version). Not in help.
     guide: ['cwd', 'model', 'ignore'], check: ['cwd', 'range', 'remote'], team: ['cwd', 'remote', 'range', 'commit-map'],
@@ -223,7 +228,7 @@ async function main(): Promise<void> {
   if ((command === 'check' || command === 'team' && first === 'check') && values.range) {
     if (command === 'team' && positionals.length > 2) throw new Error('Use: wisdom team check --range <base>..<head>');
     const cwd = path.resolve(values.cwd ?? process.cwd());
-    const result = prCheck(cwd, values.range, values.remote);
+    const result = await prCheck(cwd, values.range, values.remote);
     console.log(result.text);
     // In GitHub Actions: also as a check run on the pull request. It only reports.
     const { reportCheck } = await import('./team/checkrun.js');
@@ -369,7 +374,7 @@ async function main(): Promise<void> {
   };
   const reading = { from: number('--from', values.from), at: number('--at', values.at) };
   if (command === 'open' && !first) throw new Error('Use: wisdom open POSITION --capture CAPTURE|latest');
-  const input = command === 'glance' ? { capture: first, glance: true, commit: values.commit, search: values.search, file: values.file, since: values.since, ...reading } : { capture: values.capture, open: first, ...reading };
+  const input = command === 'glance' ? { capture: first, glance: true, commit: values.commit, search: values.search, file: values.file, since: values.since, ...reading } : { capture: values.capture, open: first, filter: values.filter, raw: values.raw || undefined, ...reading };
   // A search may build its index first: the first one after a start reads every session.
   console.log((await call(await ensureDaemon(dataDir), '/ledger', input, values.search || values.file !== undefined ? SEARCH_WAIT : undefined)).text);
 }
@@ -864,22 +869,37 @@ function guideModel(project: string): string {
  * only on a yes. With no terminal to ask in, nothing is trusted. */
 async function trustTeamCommands(project: string, dataDir: string): Promise<number> {
   const policy = readPolicy(project);
-  if (!policy) throw new Error(oldPolicyNote(project) ?? `This repository has no ${POLICY_FILE}, so it is in local mode and runs no team command.`);
+  // Read filter files are trusted by their exact content (src/read-filters/load.ts).
+  const { companyFiles } = await import('./read-filters/load.js');
+  const files = companyFiles(dataDir, project).filter(f => fs.existsSync(f.file)).map(f => ({ ...f, text: fs.readFileSync(f.file, 'utf8') }));
+  if (!policy && !files.length) throw new Error(oldPolicyNote(project) ?? `This repository has no ${POLICY_FILE}, so it is in local mode and runs no team command.`);
   const commands = policyCommands(policy);
-  if (!commands.length) { console.log(`${POLICY_FILE} runs no command on this machine, so there is nothing to trust.`); return 0; }
+  if (!commands.length && !files.length) { console.log(`${POLICY_FILE} runs no command on this machine, so there is nothing to trust.`); return 0; }
   const fresh = commands.filter(command => !trusted(dataDir, command));
-  if (!fresh.length) { console.log(`Every command ${POLICY_FILE} runs here is trusted already:\n${commands.map(command => `  ${command}`).join('\n')}`); return 0; }
-  console.log(`${POLICY_FILE} asks to run these on this machine, as you, through your shell:`);
-  if (policy.check && fresh.includes(policy.check)) console.log(`  check (on each session before your push sends it):\n    ${policy.check}`);
-  if (policy.guides?.command && fresh.includes(policy.guides.command)) console.log(`  guides.command (writes each commit's guide):\n    ${policy.guides.command}`);
-  console.log('Anyone who can change that file can change these, so read them first. A script a command runs is not checked, only the command\'s text.');
+  const freshFiles = files.filter(f => !trusted(dataDir, f.text));
+  if (!fresh.length && !freshFiles.length) {
+    console.log(files.length ? `Every command and filter file here is trusted already:\n${[...commands, ...files.map(f => f.label)].map(line => `  ${line}`).join('\n')}`
+      : `Every command ${POLICY_FILE} runs here is trusted already:\n${commands.map(command => `  ${command}`).join('\n')}`);
+    return 0;
+  }
+  if (fresh.length) {
+    console.log(`${POLICY_FILE} asks to run these on this machine, as you, through your shell:`);
+    if (policy?.check && fresh.includes(policy.check)) console.log(`  check (on each session before your push sends it):\n    ${policy.check}`);
+    if (policy?.guides?.command && fresh.includes(policy.guides.command)) console.log(`  guides.command (writes each commit's guide):\n    ${policy.guides.command}`);
+    console.log('Anyone who can change that file can change these, so read them first. A script a command runs is not checked, only the command\'s text.');
+  }
+  if (freshFiles.length) {
+    console.log('These read filters run in Wisdom\'s daemon, as you, on what agents read with wisdom open:');
+    for (const f of freshFiles) console.log(`  ${f.label} (${f.text.split('\n').length} lines)`);
+    console.log('Read each file first. Each is trusted by its exact content: if it changes, it stops running until you trust it again.');
+  }
   if (!process.stdin.isTTY) { console.log('Nothing trusted: run wisdom team trust in a terminal, where it can ask you.'); return 1; }
   const prompt = createInterface({ input: process.stdin, output: process.stdout });
   let answer: string;
   try { answer = (await prompt.question('Trust them? [y/N] ')).trim().toLowerCase(); }
   finally { prompt.close(); }
   if (answer !== 'y' && answer !== 'yes') { console.log('Nothing trusted. They do not run here until you trust them.'); return 1; }
-  trustCommands(dataDir, fresh);
+  trustCommands(dataDir, [...fresh, ...freshFiles.map(f => f.text)]);
   console.log('Trusted, by their exact text, on this machine only. If one changes, it stops running until you run wisdom team trust again.');
   return 0;
 }
@@ -900,8 +920,8 @@ async function teamCommand(command: string, args: string[], values: { remote?: s
     if (action === 'model') {
       setModel(dataDir, session === 'on');
       if (team) {
-        console.log(session === 'on' ? `A model writes the guides of your commits with agent work, reading their sessions since your previous commit (${guideModel(project)} through your Claude Code, unless wisdom-team.yaml names another writer). A push waits for guides still being written. Stop it with: wisdom guide model off`
-          : 'No model writes your commit guides: Wisdom writes a plain one from each commit\'s record, naming the turns that made it and quoting what was asked in each. It costs nothing and does not explain why beyond those requests. For one commit, before you push it: wisdom guide <commit> --model');
+        console.log(session === 'on' ? `A model writes the guides of your commits with agent work, reading their sessions back from where each commit was made (${guideModel(project)} through your Claude Code, unless wisdom-team.yaml names another writer). A push waits for guides still being written. Stop it with: wisdom guide model off`
+          : 'No model writes your commit guides: Wisdom writes a plain one from each commit\'s record, naming the sessions behind it and where to start reading back in each. It costs nothing and does not say why. For one commit, before you push it: wisdom guide <commit> --model');
         return 0;
       }
       if (session === 'off') {
@@ -921,7 +941,7 @@ async function teamCommand(command: string, args: string[], values: { remote?: s
         return 1;
       }
     }
-    const record = guideCommit(dataDir, action, { ...(values.model ? { model: true } : {}), ...(values.ignore ? { ignore: values.ignore } : {}) });
+    const record = await guideCommit(dataDir, action, { ...(values.model ? { model: true } : {}), ...(values.ignore ? { ignore: values.ignore } : {}) });
     const sha = record.commit.sha.slice(0, 12);
     console.log(`Guide written by ${writtenBy(record.guide!)} for ${sha} · ${record.guide!.problems.length ? `did not pass Wisdom's check: ${problemSummary(record.guide!.problems)}` : 'it passed Wisdom\'s check.'}`);
     console.log(`Kept in refs/wisdom/records/${record.commit.sha}${team ? ', and sent with your next push, when it becomes final if it passed. CI does not run for a guide alone: re-run the check after that push.' : ', on this machine only'}. Read it: wisdom glance --commit ${sha}`);

@@ -18,7 +18,7 @@ export function ChangeView({ id, index, manifest, selected, onSelect, onMainPick
   selected?: string; onSelect: (key?: string) => void; onMainPick: (key: string) => void }) {
   const { data: change, error, missing } = useData<Change>(`change/${id}.json`);
   const [mode, setMode] = useState<'canvas' | 'list'>('canvas');
-  // Each commit's file says which turns it points to and whether it has a guide.
+  // Each commit's file says its last point in each session and whether it has a guide.
   const commits = useMany<Commit>(change ? change.commits.map(c => `commit/${c.sha}.json`) : []);
   // An open pull request's checks and issues, as GitHub says now (policy 5.40).
   const { pulls, live } = usePulls(index.pulls, manifest.repository, change?.state === 'open' && !!change.pr);
@@ -66,7 +66,7 @@ export function ChangeView({ id, index, manifest, selected, onSelect, onMainPick
       </div>
       {change.landed && <Landed change={change} onMainPick={onMainPick} />}
       <div className="card">
-        <Head title="Commits and sessions" sub={mode === 'canvas' ? 'Each commit and the turns it points to' : 'Click a commit to open it'}>
+        <Head title="Commits and sessions" sub={mode === 'canvas' ? 'Each commit and where it was made in its sessions' : 'Click a commit to open it'}>
           <span className="spacer" /><Seg label="Show as" value={mode} options={[['canvas', 'Canvas'], ['list', 'List']]} onChange={setMode} />
         </Head>
         {mode === 'canvas'
@@ -163,22 +163,21 @@ function CommitTable({ change, commits }: { change: Change; commits: Map<string,
 
 /** At most this many turn boxes in one snippet; a longer stretch shows two, ⋯, two. */
 const MAX_BOXES = 5;
-/** A stretch of consecutive turns with the same owner: a commit of this change, another commit, or none. */
-type Snip = { from: number; to: number; owner?: string; other?: boolean; x: number; w: number };
+/** A stretch of turns up to a last point, and the commits that have it there; none after the last one. */
+type Snip = { from: number; to: number; ends: string[]; x: number; w: number };
 
-/** Which commit each turn belongs to. The change's own commits come from their pieces (each step
- * names its turn), or the record's window when the session is not here; other commits from the
- * session's turn list. */
-function owners(key: string, change: Change, commits: Map<string, Commit>, listing?: SessionTurns): Map<number, { sha: string; other?: boolean }> {
-  const out = new Map<number, { sha: string; other?: boolean }>();
+/** A session cut at the last points of this change's commits. It says where each commit was made,
+ * never which commit a turn belongs to: everything before a last point is that commit's history. */
+function stretches(key: string, turns: number, change: Change, commits: Map<string, Commit>): Snip[] {
+  const points = new Map<number, string[]>();
   for (const c of change.commits) {
-    const file = commits.get(c.sha);
-    if (!file) continue;
-    for (const f of file.files) for (const p of f.pieces) for (const s of p.steps) if (s.session === key && s.turn && !out.has(s.turn)) out.set(s.turn, { sha: c.sha });
-    const named = file.sessionsNamed.find(s => s.key === key);
-    if (named?.turns) for (let t = named.turns[0]; t <= named.turns[1]; t++) if (!out.has(t)) out.set(t, { sha: c.sha });
+    const at = commits.get(c.sha)?.sessionsNamed.find(s => s.key === key)?.lastPoint;
+    if (at) (points.get(at) ?? points.set(at, []).get(at)!).push(c.sha);
   }
-  for (const t of listing?.turnList ?? []) if (!out.has(t.turn) && t.cited[0]) out.set(t.turn, { sha: t.cited[0], other: true });
+  const out: Snip[] = [];
+  let from = 1;
+  for (const [to, ends] of [...points].sort((a, b) => a[0] - b[0])) { out.push({ from, to, ends, x: 0, w: 0 }); from = to + 1; }
+  if (turns >= from) out.push({ from, to: turns, ends: [], x: 0, w: 0 });
   return out;
 }
 
@@ -193,22 +192,14 @@ function ChangeCanvas({ change, commits, sessions, manifest, selected, onSelect 
   const xOf = new Map(cs.map((c, i) => [c.sha, X0 + i * GAP]));
   const lastX = X0 + Math.max(0, cs.length - 1) * GAP;
 
-  // Each session as snippets: a snippet sits just left of the commit it belongs to, never over the one before.
+  // Each session as snippets: a snippet sits just left of the commit it leads to, never over the one before.
   const rows = sessions.map(s => {
-    const own = owners(s.key, change, commits, listingOf(s.key));
     const present = !!listingOf(s.key) || s.turns > 0;
-    const last = Math.max(present ? s.turns : 0, ...own.keys());
-    const turns = present ? Array.from({ length: last }, (_, i) => i + 1) : [...own.keys()].sort((a, b) => a - b);
-    const snips: Snip[] = [];
-    for (const t of turns) {
-      const o = own.get(t), prev = snips.at(-1);
-      if (prev && prev.to === t - 1 && prev.owner === o?.sha) prev.to = t;
-      else snips.push({ from: t, to: t, owner: o?.sha, other: o?.other, x: 0, w: 0 });
-    }
+    const snips = stretches(s.key, present ? s.turns : 0, change, commits);
     let cursor = 200;
     for (const g of snips) {
       g.w = Math.min(g.to - g.from + 1, MAX_BOXES) * STEP;
-      const want = g.owner && !g.other && xOf.has(g.owner) ? xOf.get(g.owner)! - 26 - g.w : cursor;
+      const want = g.ends.length ? xOf.get(g.ends[0])! - 26 - g.w : cursor;
       g.x = Math.max(want, cursor);
       cursor = g.x + g.w + 24;
     }
@@ -221,7 +212,7 @@ function ChangeCanvas({ change, commits, sessions, manifest, selected, onSelect 
 
   // A picked snippet is `session:<key>#<from>-<to>`: it highlights like its session, and its frame.
   const [kind, key] = selected ? [selected.slice(0, selected.indexOf(':')), selected.slice(selected.indexOf(':') + 1).split('#')[0]] : [];
-  const cites = (sha: string, session: string) => rows.some(r => r.s.key === session && r.snips.some(g => g.owner === sha && !g.other));
+  const cites = (sha: string, session: string) => rows.some(r => r.s.key === session && r.snips.some(g => g.ends.includes(sha)));
   const pick = (k: string) => onSelect(k === selected ? undefined : k);
 
   return (
@@ -261,12 +252,12 @@ function ChangeCanvas({ change, commits, sessions, manifest, selected, onSelect 
 
         <text x={20} y={TOP - 22} className="lane-label">Sessions</text>
         {!rows.length && <text x={20} y={TOP + 8} style={{ fill: 'var(--muted)' }}>No session points to these commits.</text>}
-        {/* wires first, under everything: from a commit's bottom straight down to its snippet, then across */}
-        {rows.flatMap((r, i) => r.snips.filter(g => g.owner && !g.other && xOf.has(g.owner)).map(g => {
-          const x = xOf.get(g.owner!)!, y = rowY(i) - 7, b = g.x + g.w - STEP + CELL;
-          const hi = kind === 'commit' && key === g.owner || kind === 'session' && key === r.s.key;
-          return <path key={`w-${r.s.key}-${g.from}`} className={`wire ${hi ? 'hi' : ''}`} d={`M${x} ${LANE + CH / 2} V ${y} H ${g.x} V ${y + 4} M${b} ${y} V ${y + 4}`} />;
-        }))}
+        {/* wires first, under everything: from a commit's bottom straight down, then across to its last point */}
+        {rows.flatMap((r, i) => r.snips.flatMap(g => g.ends.map(sha => {
+          const x = xOf.get(sha)!, y = rowY(i) - 7, b = g.x + g.w - STEP + CELL / 2;
+          const hi = kind === 'commit' && key === sha || kind === 'session' && key === r.s.key;
+          return <path key={`w-${r.s.key}-${sha}`} className={`wire ${hi ? 'hi' : ''}`} d={`M${x} ${LANE + CH / 2} V ${y} H ${b} V ${y + 7}`} />;
+        })))}
         {rows.map((r, i) => {
           const y = rowY(i), s = r.s;
           const dim = kind === 'commit' && !cites(key!, s.key) || kind === 'session' && key !== s.key;
@@ -280,13 +271,13 @@ function ChangeCanvas({ change, commits, sessions, manifest, selected, onSelect 
               </g>
               {r.snips.map(g => {
                 const n = g.to - g.from + 1, shown = n <= MAX_BOXES ? Array.from({ length: n }, (_, k) => k) : [0, 1, 3, 4];
-                const owner = g.owner ? short(g.owner) : 'no commit';
+                const where = g.ends.length ? `t${g.to} is the last point of ${g.ends.map(short).join(', ')}` : 'after the last commit here';
                 const picked = selected === `session:${s.key}#${g.from}-${g.to}`;
                 return (
                   <g key={g.from} className="turn snip" data-pick={`session:${s.key}#${g.from}-${g.to}`}>
-                    <title>{`${short(s.id)} t${g.from}${n > 1 ? `–t${g.to}` : ''} · ${plural(n, 'turn')} · ${owner}${g.other ? ' (another change)' : ''}`}</title>
+                    <title>{`${short(s.id)} t${g.from}${n > 1 ? `–t${g.to}` : ''} · ${plural(n, 'turn')} · ${where}`}</title>
                     <rect className="frame" x={g.x - 5} y={y - 5} width={g.w + 6} height={CELL + 10} rx={5} fill={picked ? 'var(--surface)' : 'transparent'} stroke={picked ? 'var(--accent)' : 'transparent'} strokeWidth={1.5} />
-                    {shown.map(slot => <rect key={slot} className={`tb ${g.owner ? '' : 'none'} ${r.missing ? 'held' : ''}`} style={g.other ? { opacity: .4 } : undefined}
+                    {shown.map((slot, k) => <rect key={slot} className={`tb ${!g.ends.length ? 'none' : k === shown.length - 1 ? 'point' : ''} ${r.missing ? 'held' : ''}`}
                       x={g.x + slot * STEP} y={y} width={CELL} height={CELL} rx={3} />)}
                     {n > MAX_BOXES && <><text x={g.x + 2 * STEP + 2} y={y + 11} style={{ fill: 'var(--muted)' }}>⋯</text>
                       <text x={g.x} y={y + CELL + 15} style={{ fill: 'var(--faint)', fontSize: 11 }}>{n} turns</text></>}
@@ -312,7 +303,7 @@ function ChangeCanvas({ change, commits, sessions, manifest, selected, onSelect 
         })}
       </Canvas>
       <Legend>
-        <span><i className="tbox" /> turns a commit points to</span><span><i className="box" /> no commit</span>
+        <span><i className="tbox point" /> last point of a commit</span><span><i className="tbox" /> history before it</span><span><i className="box" /> after the last commit</span>
         {cs.some(c => c.from?.how === 'amend') && <span><i className="ghost" /> before an amend</span>}
       </Legend>
     </>

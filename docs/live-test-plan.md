@@ -67,7 +67,7 @@ On Windows PowerShell with scripts blocked, use `wisdom.cmd` and `npm.cmd`.
 | To see | Run |
 | --- | --- |
 | Sessions | `wisdom glance`, `wisdom glance <id>`, `wisdom open t1/c1 --capture <id>` |
-| A commit's pieces, window and guide | `wisdom glance --commit <sha>` |
+| A commit's pieces, last points and guide | `wisdom glance --commit <sha>` |
 | The stored record | `git show refs/wisdom/records/<full sha>:record.json`; versions: `git log --oneline refs/wisdom/records/<full sha>` |
 | Wisdom refs here and on the remote | `git for-each-ref refs/wisdom`; `git ls-remote origin "refs/wisdom/*"` (hidden refs never show in the web UI) |
 | A pushed session | `git fetch origin <ref>:refs/proof/s`, then `git show refs/proof/s:meta.json`; the share file is gzip, so search it after unpacking. Delete the ref afterwards: `git update-ref -d refs/proof/s` |
@@ -94,7 +94,7 @@ proves nothing.
 | `.git/info/exclude` | Keeps `.wisdom/` and `wisdom connect`'s files out of git | Never |
 | `.git/hooks/` | Team mode: `prepare-commit-msg`, `post-commit`, `pre-push`. Local mode with `wisdom guide model on`: `post-commit` only | Never |
 | The commit message | `Wisdom-Record: r-…` (team mode only) | With the commit |
-| `refs/wisdom/records/<commit>` | The record: pieces, steps, window, a guide | Team mode: on push, redacted |
+| `refs/wisdom/records/<commit>` | The record: pieces, steps, each session's turns up to its last point, a guide | Team mode: on push, redacted |
 | `refs/wisdom/sessions/<recorder>/<session>` | `session.wisdom-share` (redacted) and `meta.json`, one version per push | Team mode: on push |
 | `refs/wisdom/deleted`, `refs/wisdom/fetched/…` | The team's deletion list; teammates' refs as fetched | The list, yes |
 | On the remote: `refs/wisdom/<repo-id>/{records,sessions,deleted}` | The team's copy | It is the remote |
@@ -115,9 +115,8 @@ proves nothing.
 ## 2. Commits in local mode (no policy file)
 
 Local mode calls no model and installs no git hook by default. A record is kept for each commit
-you make while the daemon runs. It names its **window**: each session line ends `· window tA–tB`,
-then `window: since your previous commit on this branch, <sha>`, or `from the start of these
-sessions` when there is none.
+you make while the daemon runs. Each session line ends `· last point tN`: the last turn begun when
+the commit was made. Everything before it is the commit's history.
 
 When a kept record has agent work and no stored guide, `glance --commit` ends with a **plain
 guide**, built when read and never stored:
@@ -131,7 +130,7 @@ guide · plain, built from the record now, no model · derived, not evidence · 
 
 | # | Do | Proof | You should see |
 | --- | --- | --- | --- |
-| 2.1 | An agent edits `src/invoice.ts`; **you** commit | `glance --commit HEAD`; the stored record | Each hunk → `t…/c… in session …`; `record kept when the commit was made`; the window; the plain guide, one item per hunk; no guide stored in the record |
+| 2.1 | An agent edits `src/invoice.ts`; **you** commit | `glance --commit HEAD`; the stored record | Each hunk → `t…/c… in session …`; `record kept when the commit was made`; the last point; the plain guide, one item per session; no guide stored in the record |
 | 2.2 | Edit `src/format.ts` yourself while a session runs; commit | `glance --commit HEAD` | `(changed outside any recorded step)`. Only your edit: no plain guide. The session that saw it is listed as a witness; in team mode it is pushed with the record |
 | 2.3 | `wisdom daemon stop`, edit, commit, `wisdom daemon start` | `glance --commit HEAD` | `not recorded`; `worked out now`, or `record kept` if the daemon came back within 10 minutes |
 | 2.4 | An agent replaces `assets/logo.png` | Same | `binary · whole file from t…` |
@@ -142,8 +141,8 @@ guide · plain, built from the record now, no model · derived, not evidence · 
 | 2.9 | **Two agents at once.** Claude: "first run `node -e "setTimeout(()=>{},45000)"`, then append a line to src/format.ts". About 5 s later, Codex: "append a line to src/util.ts". Commit both files | `glance --commit HEAD`; `wisdom open t1 --capture <each>` | Both sessions saw the util.ts change (`observed during c…`), but the commit gives it to the session whose call named the file or held the line (Codex); if neither did, it lists both. Never only the waiting session. Check the sessions really overlapped: the wait's start and end must bracket the other edit |
 | 2.10 | An agent uses a subagent to edit | Same | Position `a1/c…` |
 | 2.11 | `git worktree add ../wt -b wt`; an agent started in the main clone edits a file in `../wt`; commit in `../wt` | `glance --commit <sha>` | Matched by contents |
-| 2.12 | **The window moves.** One session: t1 edit, commit A; t2 talk only; t3 edit, commit B | Records of A and B | B: `since <A>`, window `t1–t3`; t2 is inside although it changed nothing |
-| 2.13 | **Another branch's commit.** `git checkout -b side`, edit, commit; back on your branch, edit, commit | The last record | The window starts at your previous commit on **your** branch, never at the side commit |
+| 2.12 | **A commit is a checkpoint.** One session: t1 edit; t2 "commit this, then start the next part" (commit A, then an edit); t3 talk only; t4 commit B | Records of A and B | A: `last point t2`; B: `last point t4`, although its code was made in t2 |
+| 2.13 | **Another branch's commit.** `git checkout -b side`, edit, commit; back on your branch, edit, commit | The last record | Each commit has its own last point; the other branch's commit changes neither |
 | 2.14 | `glance --commit HEAD` twice on a 2.1 commit | Both outputs; the record's version count | The same guide; still one version (reading writes nothing) |
 | 2.15 | `wisdom guide HEAD --model` (a model guide on request) | Output; the record; `ls-remote` | `Guide written by claude-haiku-5-5 … it passed Wisdom's check`, `Kept in refs/wisdom/records/<sha>, on this machine only`; glance shows it instead of the plain one; nothing on the remote |
 | 2.16 | `wisdom guide <commit> --model` on (a) a commit from before Wisdom ran, (b) a hand-edit commit, (c) a commit whose session you deleted | Output | (a) `No record was kept …`; (b) `… has no recorded agent work …`; (c) `No guide written: the guide must read session …`. No model is called |
@@ -166,27 +165,27 @@ guide · plain, built from the record now, no model · derived, not evidence · 
 
 Model guides are off by default: run `wisdom guide model on` first.
 
-The record shortlists the sessions that made the commit and each one's window. Then Claude Haiku,
+The record shortlists the sessions that made the commit and its last point in each. Then Claude Haiku,
 through your Claude Code, with Wisdom's read-only `ledger` tool as its only tool, reads those
-windows and writes the guide. Wisdom checks that it covers every piece and that every citation
-exists, belongs to one of the commit's sessions and sits inside its window.
+sessions back from there and writes the guide. Wisdom checks that it covers every session and that every citation
+exists, belongs to one of the commit's sessions and is not after its last point.
 
 | # | Do | Proof | You should see |
 | --- | --- | --- | --- |
-| 4.1 | A Claude Code agent edits and **commits itself** | The commit returns at once; the message; `.wisdom/jobs/`; `jobs.log` after a minute | `Wisdom-Record: r-…`; a job file, then gone; `job · record kept · guide by claude-haiku-5-5 via Claude Code, reading the sessions' windows, check passed, writer N s, $0.00NN` |
+| 4.1 | A Claude Code agent edits and **commits itself** | The commit returns at once; the message; `.wisdom/jobs/`; `jobs.log` after a minute | `Wisdom-Record: r-…`; a job file, then gone; `job · record kept · guide by claude-haiku-5-5 via Claude Code, reading the sessions back from their last points, check passed, writer N s, $0.00NN` |
 | 4.2 | Read the guide | `glance --commit HEAD` | A summary, one item per piece, citations as `[t3/c2 …]` or `[t2 …]`. Judge by hand: right, plain, nothing invented |
-| 4.3 | Time and cost | `jobs.log` | Write down seconds and cost per guide, for a one-turn window and a long one |
+| 4.3 | Time and cost | `jobs.log` | Write down seconds and cost per guide, for a one-turn session and a long one |
 | 4.4 | The writer's own run, with an agent started from your own terminal | `wisdom glance` before and after; wait 3 minutes | No new session from the writer |
 | 4.5 | A Codex agent commits; a Pi agent commits | Each record | Same as 4.1 |
 | 4.6 | **You** commit an agent's edit | The record | A guide too |
 | 4.7 | You commit only your own edit | The record; `jobs.log` | `not recorded`; `no guide (no agent work)` |
-| 4.8 | `wisdom guide model off`; an agent commits | `jobs.log`; glance | `guide by Wisdom, no model` in about a second; each turn `Made in … Asked: …` |
+| 4.8 | `wisdom guide model off`; an agent commits | `jobs.log`; glance | `guide by Wisdom, no model` in about a second; each session `last point tN`, `Start at [tN …] and read back.` |
 | 4.9 | Set `"guides": { "command": "codex exec --skip-git-repo-check -" }` in `wisdom-team.yaml`; an agent edits; commit | `jobs.log`; glance | `guide by codex exec --skip-git-repo-check - (model not named)`; no cost shown (only Claude Code reports one). The switch and writer are fixed when you commit, so restoring the file right after is safe |
 | 4.10 | In a terminal without `claude` on PATH, a Pi agent edits; commit | glance | `guide · none: no guide writer: Claude Code is not installed and wisdom-team.yaml names no guides.command`. Do not run `wisdom connect` in that terminal |
 | 4.11 | `git commit --amend`; rebase a branch | Message; records | The same `Wisdom-Record:` line; a new record under each new hash |
 | 4.12 | Three commits in a row in one agent turn | `.wisdom/jobs/`; `jobs.log` | Three `job ·` lines; three records with guides |
 | 4.12b | The agent's last action is a commit; exit the agent at once | `jobs.log` after a minute | The record and guide arrive anyway; a job that died is retried (`attempt 2`) |
-| 4.13 | **A reason in an earlier turn.** t1 states a rule with no edit ("discounts never exceed 50%, a client requirement"); t2 asks for the cap without saying why; commit | glance | The window holds t1–t2; the guide gives the reason and cites `[t1 …]` |
+| 4.13 | **A reason in an earlier turn.** t1 states a rule with no edit ("discounts never exceed 50%, a client requirement"); t2 asks for the cap without saying why; commit | glance | The last point is t2; the guide gives the reason and cites `[t1 …]` |
 | 4.14 | The same with `wisdom guide model off` | glance | The plain guide lacks the reason: the gap the model closes |
 | 4.15 | Session X (Codex) only discusses; session Y (Claude) implements; commit | The record | Only Y is listed (known limit: one session per task) |
 | 4.16 | **Where the agent departed.** t1: a question the agent answers; t2: ask for a comment that is wrong (it should correct you); t3: `npm test`; commit | glance | A `## Beyond the edits` section: the departure from the request, the reason from t1, and the test result |
@@ -207,7 +206,7 @@ exists, belongs to one of the commit's sessions and sits inside its window.
 | 5.8 | Push with nothing new | Output | `0 commit records and 0 session version(s)` then `Everything up-to-date` |
 | 5.9 | Bob: network off, push; network on, push | Output | Git fails before any hook runs; the next push sends everything |
 | 5.10 | Size: mirror the remote into a scratch folder and measure code, sessions and records | `git clone --mirror`; object sizes | Write it down (about 100 KB per session version is typical) |
-| 5.11 | Bob, after pulling Alice's commits: an agent edits; Bob commits | glance | The window starts at Bob's own previous commit, or `from the start of these sessions`; Alice's commits read `since the recorder's previous commit` on Bob's side |
+| 5.11 | Bob, after pulling Alice's commits: an agent edits; Bob commits | glance | Bob's commit has a last point in Bob's session; Alice's commits show the last points of Alice's sessions |
 
 ## 6. Pull requests and CI
 
@@ -251,7 +250,7 @@ Run these on a throwaway branch you do not merge.
 | 8.4b | Push right after an agent commit | Output | `Wisdom: waiting for 1 commit guide to be written…`, then the push |
 | 8.5 | `git push --mirror` to a scratch bare repo; a normal push to another | `git ls-remote <scratch> "refs/wisdom/*"` | The mirror carries every Wisdom ref, local-mode records and guides included (known, documented); the normal push carries none |
 | 8.6 | A PR from a fork | The check | `no record: …` (a fork cannot push hidden refs) |
-| 8.7 | Eight or so turns without committing, then one commit | `jobs.log`; glance | The window covers every turn; cost close to a one-turn guide; the guide still passes |
+| 8.7 | Eight or so turns without committing, then one commit | `jobs.log`; glance | The history covers every turn; cost close to a one-turn guide; the guide still passes |
 | 8.8 | With 2,000+ files in the working tree, exit Claude Code | The terminal | No `SessionEnd hook … failed: Hook cancelled` |
 
 ## 9. Measurement

@@ -4,13 +4,15 @@ import path from 'node:path';
 import { execSync } from 'node:child_process';
 import { draftFrom, writeShare, type Exported } from '../share/share.js';
 import { view } from '../read/views.js';
-import { agentWork, explainsAll, projectOf, type CommitRecord, type RecordGuide } from './commits.js';
-import { plainWritten } from './writer.js';
-import { problemSummary } from './plain.js';
-import { catFiles, commitFiles, deleteRef, FETCHED_LINKS, FETCHED_RECORDS, FINAL_RECORDS, git, gitError, gitIdentity, gitText, isAncestor, listRefs, oldPolicyNote, readFile, readPolicy, recordIds, recordRef, recorderId, recordRefs, recordsWithIds, recordText, teamCommit,
-  refExists, refSafe, remoteRef, resolve, sessionRef, setRef, setRefs, trusted, type Policy } from './gitrefs.js';
+import { explainsAll, projectOf, type CommitRecord, type RecordGuide } from './commits.js';
+import { checkRecord } from '../commit-rules/check.js';
+import { passed, settleFinal, settleRecord, type Stored } from '../commit-rules/records.js';
+import { gitError, gitIdentity, gitText, oldPolicyNote, readPolicy, recordIds, recordRef, recorderId, teamCommit, refExists, refSafe, sessionRef, trusted, type Policy } from './gitrefs.js';
 import { addedTo, carriedRecords, followLinks, linkWords, loadLinks, readLink } from './links.js';
 import { writeJson } from '../storage/ledger.js';
+import { commitData } from '../commit-data/index.js';
+import { versionHere } from '../commit-data/git-refs.js';
+import { SendFailed, teamRemote, type TeamIndex, type TeamItem, type TeamRemote, type Versioned } from './team-store/index.js';
 import { redactSecrets, scanSecrets } from '../share/secrets.js';
 import type { SessionStore } from '../storage/store.js';
 import { teamImportsFile, type SharedLibrary } from '../share/shared.js';
@@ -22,7 +24,6 @@ import { teamImportsFile, type SharedLibrary } from '../share/shared.js';
  * folder and never logins. Each push adds a version on top of the last, fast-forward only.
  */
 
-const DELETED = 'refs/wisdom/deleted';
 export const FETCHED = 'refs/wisdom/fetched/sessions/';
 
 interface Deleted { key: string; deletedAt: string; reason: 'deleted' | 'retention' }
@@ -34,32 +35,37 @@ export function policyOrThrow(project: string): Policy {
   return policy;
 }
 
-/** The remote's Wisdom refs for this repository. */
-export function remoteRefs(project: string, remote: string, policy: Policy): Map<string, string> {
-  let out: string;
-  try { out = gitText(project, ['ls-remote', remote, `refs/wisdom/${policy.repoId}/*`]); }
-  catch (error) { throw new Error(`Cannot reach the remote "${remote}": ${gitError(error)}. Name another with --remote, or set "remote" in wisdom-team.yaml.`); }
-  return new Map(out ? out.split('\n').map(line => { const [sha, ref] = line.split('\t'); return [ref, sha] as [string, string]; }) : []);
+/** The team's store for this repository (team-store/), and what it holds now. */
+export async function teamIndex(project: string, policy: Policy, remoteName?: string): Promise<{ remote: TeamRemote; index: TeamIndex }> {
+  const remote = await teamRemote(project, policy, remoteName);
+  return { remote, index: await remote.index() };
 }
 
+/** Why a send or a fetch failed, in the store's own words. */
+const reason = (error: unknown) => error instanceof SendFailed ? error.reason : gitError(error);
+
 export function readDeleted(project: string): Deleted[] {
-  const bytes = readFile(project, DELETED, 'deleted.json');
+  const bytes = commitData(project).deletions.read();
   try { return bytes ? JSON.parse(bytes.toString('utf8')) : []; } catch { return []; }
 }
 
 // ---------- records: the remote's copies and this clone's own ----------
 
 /** A guide that passed its check. Once pushed it is final (policy 6.12): nothing replaces it. */
-export const passed = (guide: RecordGuide | undefined): boolean => !!guide && !guide.problems.length;
+export { passed };
 
 function recordAt(project: string, sha: string | undefined): CommitRecord | undefined {
-  const bytes = sha ? readFile(project, sha, 'record.json') : undefined;
+  const bytes = sha ? commitData(project).records.at(sha) : undefined;
   try { return bytes ? JSON.parse(bytes.toString('utf8')) as CommitRecord : undefined; } catch { return undefined; }
 }
 
 /** The final guide of a commit, as this clone last saw the remote. */
 export function finalGuide(project: string, commit: string): RecordGuide | undefined {
-  return [FINAL_RECORDS, FETCHED_RECORDS].map(prefix => recordAt(project, resolve(project, `${prefix}${commit}`))?.guide).find(passed);
+  const records = commitData(project).records;
+  return (['final', 'team'] as const).map(scope => {
+    const bytes = records.read(scope, commit);
+    try { return bytes ? (JSON.parse(bytes.toString('utf8')) as CommitRecord).guide : undefined; } catch { return undefined; }
+  }).find(passed);
 }
 
 /** Run a fetch that brings the remote's records beside this clone's own (FETCHED_RECORDS), then
@@ -74,96 +80,86 @@ export function finalGuide(project: string, commit: string): RecordGuide | undef
  * A record whose guide was final here already and reads differently on the remote now was changed
  * by something other than Wisdom: the copy seen first (FINAL_RECORDS) stays, here and beside
  * (changedOnRemote). */
-function bringRecords(project: string, fetch: () => void, commits?: Iterable<string>, lost: string[] = []): void {
-  const before = listRefs(project, FETCHED_RECORDS), finals = listRefs(project, FINAL_RECORDS);
-  fetch();
-  const theirs = listRefs(project, FETCHED_RECORDS);
-  const ours = listRefs(project, 'refs/wisdom/records/');
-  const changes: Parameters<typeof setRefs>[1] = [];
-  for (const commit of commits ?? [...theirs.keys()].map(ref => ref.slice(FETCHED_RECORDS.length))) {
-    const beside = `${FETCHED_RECORDS}${commit}`, ref = recordRef(commit);
-    let their = theirs.get(beside);
-    if (!their) continue;
-    const final = finals.get(`${FINAL_RECORDS}${commit}`), seen = final ?? before.get(beside);
-    if (seen && seen !== their && passed(recordAt(project, seen)?.guide) && readFile(project, seen, 'record.json')?.equals(readFile(project, their, 'record.json') ?? Buffer.alloc(0)) === false) {
-      changes.push({ ref: beside, sha: seen, old: their });
-      their = seen;
-    }
-    if (their !== final && passed(recordAt(project, their)?.guide)) changes.push({ ref: `${FINAL_RECORDS}${commit}`, sha: their, old: final });
-    const our = ours.get(ref);
-    if (our === their) continue;
-    if (!our) { changes.push({ ref, sha: their }); continue; }
-    const their_ = recordAt(project, their), our_ = recordAt(project, our);
-    const take = () => {
-      changes.push({ ref, sha: their, old: our });
-      if (our_?.guide && our_.guide.text !== their_?.guide?.text && !isAncestor(project, our, their!)) lost.push(commit);
-    };
-    if (passed(their_?.guide) || isAncestor(project, our, their)) take();
-    else if (isAncestor(project, their, our)) continue;
-    else if (their_ && passed(our_?.guide)) {
-      const { guideMissing: _, ...rest } = their_;
-      changes.push({ ref, old: our, sha: commitFiles(project, { 'record.json': JSON.stringify({ ...rest, guide: our_!.guide }, null, 2) + '\n' }, `wisdom record for ${commit}`, their) });
-    } else take();
+async function bringRecords(project: string, fetch: () => Promise<unknown>, commits?: Iterable<string>, lost: string[] = []): Promise<void> {
+  const records = commitData(project).records;
+  const before = records.list('team'), finals = records.list('final');
+  await fetch();
+  const theirs = records.list('team');
+  const ours = records.list('own');
+  const changes: Parameters<typeof records.apply>[0] = [];
+  // Each version is read once, and only when the rules ask for it (commit-rules/records.ts).
+  const stored = (version: string | undefined): Stored | undefined => {
+    if (!version) return undefined;
+    let bytes: Buffer | undefined | null = null, record: CommitRecord | undefined | null = null;
+    return { version,
+      bytes: () => bytes === null ? (bytes = records.at(version)) : bytes,
+      record: () => record === null ? (record = recordAt(project, version)) : record };
+  };
+  for (const commit of commits ?? [...theirs.keys()]) {
+    const theirVersion = theirs.get(commit);
+    if (!theirVersion) continue;
+    const final = finals.get(commit);
+    const settled = settleFinal(stored(final ?? before.get(commit)), stored(theirVersion)!, final);
+    const their = settled.stands.version;
+    if (settled.restore) changes.push({ scope: 'team', commit, version: their, old: theirVersion });
+    if (settled.final) changes.push({ scope: 'final', commit, version: their, old: final });
+    const our = ours.get(commit);
+    const settle = settleRecord(stored(our), settled.stands, (a, b) => records.descends(a, b));
+    if (settle.do === 'keep') continue;
+    if (settle.do === 'take') {
+      changes.push({ scope: 'own', commit, version: their, ...(our ? { old: our } : {}) });
+      if (settle.guideLost) lost.push(commit);
+    } else changes.push({ scope: 'own', commit, old: our, version: records.write(JSON.stringify(settle.record, null, 2) + '\n', `wisdom record for ${commit}`, their) });
   }
-  setRefs(project, changes);
+  records.apply(changes);
 }
 
 /** Commits whose record on the remote no longer reads as this clone first saw its final guide
  * (see bringRecords), after a fetch of them. */
-function changedOnRemote(project: string, policy: Policy, refs: Map<string, string>, commits: Iterable<string>): string[] {
-  const finals = listRefs(project, FINAL_RECORDS);
+function changedOnRemote(project: string, index: TeamIndex, commits: Iterable<string>): string[] {
+  const finals = commitData(project).records.list('final');
   return [...commits].filter(commit => {
-    const seen = finals.get(`${FINAL_RECORDS}${commit}`), now = refs.get(remoteRef(policy.repoId, recordRef(commit)));
+    const seen = finals.get(commit), now = index.get({ kind: 'record', id: commit });
     return !!seen && !!now && seen !== now;
   });
 }
 
 /** Bring the deletion list and all the team's sessions, records and links here: only for what
- * is about the whole remote (`wisdom team delete`, `prune`). Everything else fetches only what
- * is in question (fetchOnly). Missing refs are fine. Never pruned, even where the person set
- * fetch.prune: a prune would delete every record of this clone's that is not pushed yet, since
- * the remote lacks it. */
-export function fetchRefs(project: string, remote: string, policy: Policy, refs = remoteRefs(project, remote, policy)): Map<string, string> {
-  const base = `refs/wisdom/${policy.repoId}/`;
-  const specs = [`+${base}records/*:${FETCHED_RECORDS}*`, `+${base}sessions/*:${FETCHED}*`, `+${base}links/*:${FETCHED_LINKS}*`];
-  if (refs.has(`${base}deleted`)) specs.push(`+${base}deleted:${DELETED}`);
-  if ([...refs.keys()].length) bringRecords(project, () => git(project, ['fetch', '--no-tags', '--no-prune', '--quiet', remote, ...specs]));
-  return refs;
+ * is about the whole team (`wisdom team delete`, `prune`, the team's Commits build). Everything
+ * else brings only what is in question (bring). */
+export async function bringEverything(project: string, remote: TeamRemote, index: TeamIndex): Promise<TeamIndex> {
+  if (index.size) await bringRecords(project, () => remote.bringAll(index, ['record', 'session', 'link', 'deleted']));
+  return index;
 }
 
-/** One ref of the remote's (`from`, as `ls-remote` names it) and where it goes here (`to`). */
-export type Spec = [from: string, to: string];
-
-/** Move only what is in question (policy 5.22): fetch these refs, those the remote has (asking
- * for one it lacks would fail the whole fetch) and this clone does not have in that version.
- * They go to git on stdin, so thousands of them never meet Windows' command-line limit. Never
- * pruned (see fetchRefs). Records come beside this clone's own and are settled (bringRecords);
- * `lost` gets the commits whose guide written here gave way to the remote's. Returns how many were fetched. */
-export function fetchOnly(project: string, remote: string, refs: Map<string, string>, specs: Spec[], lost: string[] = []): number {
-  const here = listRefs(project, 'refs/wisdom/');
-  const wanted = [...new Map(specs.filter(([from, to]) => refs.has(from) && here.get(to) !== refs.get(from)).map(([from, to]) => [to, `+${from}:${to}`])).values()];
-  const fetch = () => { if (wanted.length) git(project, ['fetch', '--no-tags', '--no-prune', '--quiet', '--stdin', remote], { input: wanted.join('\n') + '\n' }); };
-  const records = specs.filter(([from, to]) => refs.has(from) && to.startsWith(FETCHED_RECORDS)).map(([, to]) => to.slice(FETCHED_RECORDS.length));
-  if (records.length) bringRecords(project, fetch, new Set(records), lost); else fetch();
-  return wanted.length;
+/** Bring only what is in question (policy 5.22): these items, those the team holds that this clone
+ * does not have in that version. Records come beside this clone's own and are settled
+ * (bringRecords); `lost` gets the commits whose guide written here gave way to the team's.
+ * Returns how many came. */
+export async function bring(project: string, remote: TeamRemote, index: TeamIndex, items: TeamItem[], lost: string[] = []): Promise<number> {
+  const records = items.filter(item => item.kind === 'record' && index.has(item)).map(item => item.id);
+  let count = 0;
+  const fetch = async () => { count = await remote.bring(index, items); };
+  if (records.length) await bringRecords(project, fetch, new Set(records), lost); else await fetch();
+  return count;
 }
 
 /** The records and links of these commits; then, for each with a link and no record that explains
  * all of it, those of the commits it came from, as deep as followLinks goes, one fetch per step. `depth` 0 fetches
  * only the commits' own. Returns every commit asked about. */
-export function fetchRecordsOf(project: string, remote: string, policy: Policy, refs: Map<string, string>, commits: Iterable<string>, depth = 20): Set<string> {
-  const base = `refs/wisdom/${policy.repoId}/`;
+export async function fetchRecordsOf(project: string, remote: TeamRemote, index: TeamIndex, commits: Iterable<string>, depth = 20): Promise<Set<string>> {
   const seen = new Set<string>();
   let todo = [...new Set(commits)];
   for (let step = 0; todo.length; step++) {
     for (const commit of todo) seen.add(commit);
-    fetchOnly(project, remote, refs, todo.flatMap((commit): Spec[] => [[`${base}records/${commit}`, `${FETCHED_RECORDS}${commit}`], [`${base}links/${commit}`, `${FETCHED_LINKS}${commit}`]]));
+    await bring(project, remote, index, todo.flatMap((id): TeamItem[] => [{ kind: 'record', id }, { kind: 'link', id }]));
     if (step >= depth) break;
     // Read a link only where there is one: a branch can reach many thousands of commits.
-    const records = recordRefs(project);
-    const linked = new Set([...listRefs(project, 'refs/wisdom/links/').keys(), ...listRefs(project, FETCHED_LINKS).keys()].map(ref => ref.slice(ref.lastIndexOf('/') + 1)));
+    const data = commitData(project);
+    const records = data.records.known();
+    const linked = new Set([...data.links.list('own').keys(), ...data.links.list('team').keys()]);
     const both = todo.filter(commit => records.has(commit) && linked.has(commit));
-    const bytes = catFiles(project, both.map(commit => `${records.get(commit)}:record.json`));
+    const bytes = data.records.atMany(both.map(commit => records.get(commit)!));
     const explained = new Set(both.filter((_, k) => { try { return explainsAll(JSON.parse(bytes[k]!.toString('utf8')) as CommitRecord); } catch { return false; } }));
     todo = [...new Set(todo.filter(commit => linked.has(commit) && !explained.has(commit)).flatMap(commit => readLink(project, commit)?.from ?? []))].filter(commit => !seen.has(commit));
   }
@@ -173,19 +169,16 @@ export function fetchRecordsOf(project: string, remote: string, policy: Policy, 
 /** Every record on the remote, never a session: only for the two lookups that go by what is in a
  * record, not by its commit (a Wisdom-Record line's ID, relink's patch-id), and only when the
  * narrow fetch found nothing. Records are small; sessions are what is large. */
-export function fetchAllRecords(project: string, remote: string, policy: Policy, refs: Map<string, string>): void {
-  const base = `refs/wisdom/${policy.repoId}/records/`;
-  if ([...refs.keys()].some(ref => ref.startsWith(base))) bringRecords(project, () => git(project, ['fetch', '--no-tags', '--no-prune', '--quiet', remote, `+${base}*:${FETCHED_RECORDS}*`]));
+export async function fetchAllRecords(project: string, remote: TeamRemote, index: TeamIndex): Promise<void> {
+  if (index.ids('record').length) await bringRecords(project, () => remote.bringAll(index, ['record']));
 }
 
 /** This clone's links of commits in `history` (team-mode commits only) that the remote lacks. A
  * link the remote has in another version (CI wrote its own for the same commit) stays here:
  * readers take the stronger of the two. */
-function unpushedLinks(project: string, policy: Policy, refs: Map<string, string>, history: Set<string>): string[] {
-  return [...listRefs(project, 'refs/wisdom/links/')].flatMap(([ref]) => {
-    const commit = ref.slice('refs/wisdom/links/'.length);
-    return history.has(commit) && !refs.has(remoteRef(policy.repoId, ref)) && teamCommit(project, commit) ? [ref] : [];
-  });
+function unpushedLinks(project: string, index: TeamIndex, history: Set<string>): Versioned[] {
+  return [...commitData(project).links.list('own')].flatMap(([commit, version]) =>
+    history.has(commit) && !index.has({ kind: 'link', id: commit }) && teamCommit(project, commit) ? [{ kind: 'link' as const, id: commit, version }] : []);
 }
 
 /** Commits links lead to from `history`, however many links deep: a commit amended or rebased
@@ -218,16 +211,15 @@ export function pushHistory(project: string, tips?: string[]): Set<string> {
 /** Send this clone's links that the remote lacks, on their own: what the outbox retries when a
  * push could not send them, for the commits of that push (`tips`, as in pushHistory). Returns
  * how many went; throws when the push fails. */
-export function pushLinks(project: string, remoteName?: string, tips?: string[]): { remote: string; links: number } {
+export async function pushLinks(project: string, remoteName?: string, tips?: string[]): Promise<{ remote: string; links: number }> {
   const policy = policyOrThrow(project);
-  const remote = remoteName ?? policy.remote ?? 'origin';
-  const refs = remoteRefs(project, remote, policy);
-  const links = unpushedLinks(project, policy, refs, pushHistory(project, tips));
+  const { remote, index } = await teamIndex(project, policy, remoteName);
+  const links = unpushedLinks(project, index, pushHistory(project, tips));
   if (links.length) {
-    try { git(project, ['push', '--quiet', '--no-verify', remote, ...links.map(ref => `${ref}:${remoteRef(policy.repoId, ref)}`)]); }
-    catch (error) { throw new Error(`Commit links could not be pushed to ${remote}: ${gitError(error)}`); }
+    try { await remote.send(links); }
+    catch (error) { throw new Error(`Commit links could not be pushed to ${remote.name}: ${reason(error)}`); }
   }
-  return { remote, links: links.length };
+  return { remote: remote.name, links: links.length };
 }
 
 export const sessionKey = (recorder: string, id: string) => `${recorder}/${refSafe(id)}`;
@@ -235,12 +227,12 @@ export const sessionKey = (recorder: string, id: string) => `${recorder}/${refSa
 /** Records of the commits in `history`, or reached through this clone's links from one of them
  * (`linked`), that the remote does not have in this version, of commits made in team mode
  * (teamCommit): work recorded before the policy file was committed is not sent. */
-function unpushedRecords(project: string, policy: Policy, refs: Map<string, string>, history: Set<string>, linked: Set<string>): { ref: string; sha: string; record: CommitRecord }[] {
-  return [...listRefs(project, 'refs/wisdom/records/')].flatMap(([ref, sha]) => {
-    const commit = ref.slice('refs/wisdom/records/'.length);
-    if (!(history.has(commit) || linked.has(commit)) || refs.get(remoteRef(policy.repoId, ref)) === sha || !teamCommit(project, commit)) return [];
-    const bytes = readFile(project, ref, 'record.json');
-    return bytes ? [{ ref, sha, record: JSON.parse(bytes.toString('utf8')) as CommitRecord }] : [];
+function unpushedRecords(project: string, index: TeamIndex, history: Set<string>, linked: Set<string>): { commit: string; ref: string; sha: string; record: CommitRecord }[] {
+  const records = commitData(project).records;
+  return [...records.list('own')].flatMap(([commit, sha]) => {
+    if (!(history.has(commit) || linked.has(commit)) || index.get({ kind: 'record', id: commit }) === sha || !teamCommit(project, commit)) return [];
+    const bytes = records.at(sha);
+    return bytes ? [{ commit, ref: recordRef(commit), sha, record: JSON.parse(bytes.toString('utf8')) as CommitRecord }] : [];
   });
 }
 
@@ -255,11 +247,11 @@ function checkFailure(error: unknown): string {
 }
 
 /** Records of the commits in `history` (or through their links) that are on the remote already, as this clone has them. */
-function pushedRecords(project: string, policy: Policy, refs: Map<string, string>, history: Set<string>, linked: Set<string>): CommitRecord[] {
-  return [...listRefs(project, 'refs/wisdom/records/')].flatMap(([ref]) => {
-    const commit = ref.slice('refs/wisdom/records/'.length);
-    if (!(history.has(commit) || linked.has(commit)) || !refs.has(remoteRef(policy.repoId, ref))) return [];
-    const bytes = readFile(project, ref, 'record.json');
+function pushedRecords(project: string, index: TeamIndex, history: Set<string>, linked: Set<string>): CommitRecord[] {
+  const records = commitData(project).records;
+  return [...records.list('own')].flatMap(([commit, sha]) => {
+    if (!(history.has(commit) || linked.has(commit)) || !index.has({ kind: 'record', id: commit })) return [];
+    const bytes = records.at(sha);
     try { return bytes ? [JSON.parse(bytes.toString('utf8')) as CommitRecord] : []; } catch { return []; }
   });
 }
@@ -267,10 +259,12 @@ function pushedRecords(project: string, policy: Policy, refs: Map<string, string
 /** A new version of one session on its ref: the redacted share file, and who recorded it. */
 function sessionVersion(captures: SessionStore, project: string, dataDir: string, policy: Policy, id: string): { ref: string; sha: string; changed: boolean; note?: string } {
   const me = recorderId(dataDir);
-  const ref = sessionRef(sessionKey(me, id));
-  const parent = resolve(project, ref);
+  const key = sessionKey(me, id);
+  const ref = sessionRef(key);
+  const sessions = commitData(project).sessions;
+  const parent = sessions.version('own', key);
   const lastSeq = captures.database.lastSeq(id);
-  const previous = parent ? readFile(project, parent, 'meta.json') : undefined;
+  const previous = parent ? sessions.file(parent, 'meta.json') : undefined;
   if (previous && JSON.parse(previous.toString('utf8')).lastSeq === lastSeq) return { ref, sha: parent!, changed: false };
   const exported = view(captures, { view: 'export', capture: id }) as Exported;
   const draft = draftFrom([exported]);
@@ -290,9 +284,9 @@ function sessionVersion(captures: SessionStore, project: string, dataDir: string
     const meta = { sessionId: id, harness: manifest.harness, recorder: me, startedAt: manifest.startedAt, lastSeq,
       pushedAt: new Date().toISOString(), redactions: draft.findings.length,
       ...(policy.identity !== false ? { identity: gitIdentity(project) } : {}) };
-    const sha = commitFiles(project, { 'session.wisdom-share': fs.readFileSync(file), 'meta.json': JSON.stringify(meta, null, 2) + '\n' },
+    const sha = sessions.write({ 'session.wisdom-share': fs.readFileSync(file), 'meta.json': JSON.stringify(meta, null, 2) + '\n' },
       `wisdom session ${id}`, parent);
-    setRef(project, ref, sha);
+    sessions.set('own', key, sha);
     return { ref, sha, changed: true, note: draft.findings.length ? `${draft.findings.length} possible secrets redacted` : undefined };
   } finally { fs.rmSync(temp, { recursive: true, force: true }); }
 }
@@ -317,22 +311,27 @@ function redactStrings(value: unknown, found: Map<string, string>): unknown {
  * alone), so no unredacted version leaves. The record is derived, not evidence: the sessions it
  * cites keep their originals. Returns how many values were redacted. */
 function redactRecord(project: string, ref: string, remoteSha: string | undefined): number {
-  const onRemote = remoteSha && (() => { try { git(project, ['cat-file', '-e', `${remoteSha}^{commit}`]); return true; } catch { return false; } })();
+  const commit = ref.slice('refs/wisdom/records/'.length);
+  const records = commitData(project).records;
+  const onRemote = remoteSha && versionHere(project, remoteSha);
   let versions: string[];
-  try { versions = gitText(project, ['rev-list', ref, ...(onRemote ? [`^${remoteSha}`] : [])]).split('\n').filter(Boolean); }
+  const current = records.version('own', commit);
+  try { versions = current ? records.history(current, onRemote ? remoteSha : undefined) : []; }
   catch { return 0; }
-  if (!versions.some(version => scanSecrets(readFile(project, version, 'record.json')?.toString('utf8') ?? '').length)) return 0;
+  if (!versions.some(version => scanSecrets(records.at(version)?.toString('utf8') ?? '').length)) return 0;
   const found = new Map<string, string>();
-  const latest = JSON.parse(readFile(project, ref, 'record.json')!.toString('utf8'));
+  const latest = JSON.parse(records.read('own', commit)!.toString('utf8'));
   const clean = redactStrings(latest, found);
-  setRef(project, ref, commitFiles(project, { 'record.json': JSON.stringify(clean, null, 2) + '\n' },
+  records.set('own', commit, records.write(JSON.stringify(clean, null, 2) + '\n',
     `wisdom record, ${found.size} possible secret(s) redacted before push`, onRemote ? remoteSha : undefined));
   return found.size;
 }
 
 export interface PushResult { remote: string;
   /** `heldBack`: the short cause, when the session was not pushed and Wisdom retries it at the next push. */
-  sessions: { id: string; state: string; heldBack?: string }[]; records: number; missing: string[];
+  sessions: { id: string; state: string; heldBack?: string }[];
+  /** Session versions the store took at this push. */
+  sessionsSent: number; records: number; missing: string[];
   /** Commits whose guide written here gave way to a final one on the remote, and those whose
    * record on the remote was changed after its guide was final: neither is pushed over. */
   lost: string[]; changed: string[];
@@ -346,29 +345,28 @@ export interface PushResult { remote: string;
  * are a few hundred bytes each: a long session upload that fails or runs out of time must not
  * take them down with it. A link that fails is kept here (the outbox) and does not stop the rest.
  * `tips`: the commits being pushed, as pre-push's stdin lists them (pushHistory). */
-export function push(captures: SessionStore, dataDir: string, remoteName?: string, tips?: string[]): PushResult {
+export async function push(captures: SessionStore, dataDir: string, remoteName?: string, tips?: string[]): Promise<PushResult> {
   const project = projectOf(captures);
   const policy = policyOrThrow(project);
-  const remote = remoteName ?? policy.remote ?? 'origin';
   const me = recorderId(dataDir);
-  const refs = remoteRefs(project, remote, policy);
+  const { remote: store, index: refs } = await teamIndex(project, policy, remoteName);
+  const remote = store.name;
   const history = pushHistory(project, tips);
   // The links a teammate sent for these commits, so the records behind a rewrite of theirs are found.
-  fetchOnly(project, remote, refs, [...history].map((commit): Spec => [`refs/wisdom/${policy.repoId}/links/${commit}`, `${FETCHED_LINKS}${commit}`]));
+  await bring(project, store, refs, [...history].map((id): TeamItem => ({ kind: 'link', id })));
   const linked = linkedCommits(project, history);
-  // Only what this push is about: the deletion list, and the remote's versions of these commits'
-  // records, so a version redacted here goes on top of the remote's.
-  const base = `refs/wisdom/${policy.repoId}/`;
+  // Only what this push is about: the deletion list, and the team's versions of these commits'
+  // records, so a version redacted here goes on top of the team's.
   const lost: string[] = [];
-  const recordRefsOf = [...history, ...linked].map((commit): Spec => [`${base}records/${commit}`, `${FETCHED_RECORDS}${commit}`]);
-  fetchOnly(project, remote, refs, [[`${base}deleted`, DELETED], ...recordRefsOf], lost);
-  let changed = new Set(changedOnRemote(project, policy, refs, [...history, ...linked]));
-  const toSend = (now: Map<string, string>) => unpushedRecords(project, policy, now, history, linked).filter(({ ref }) => !changed.has(ref.slice('refs/wisdom/records/'.length)));
-  const linkRefs = unpushedLinks(project, policy, refs, history);
+  const recordItems = [...history, ...linked].map((id): TeamItem => ({ kind: 'record', id }));
+  await bring(project, store, refs, [{ kind: 'deleted', id: '' }, ...recordItems], lost);
+  let changed = new Set(changedOnRemote(project, refs, [...history, ...linked]));
+  const toSend = (now: TeamIndex) => unpushedRecords(project, now, history, linked).filter(({ commit }) => !changed.has(commit));
+  const links = unpushedLinks(project, refs, history);
   let linksFailed: string | undefined;
-  if (linkRefs.length) {
-    try { git(project, ['push', '--quiet', '--no-verify', remote, ...linkRefs.map(ref => `${ref}:${remoteRef(policy.repoId, ref)}`)]); }
-    catch (error) { linksFailed = gitError(error); }
+  if (links.length) {
+    try { await store.send(links); }
+    catch (error) { linksFailed = reason(error); }
   }
   const deleted = new Set(readDeleted(project).map(d => d.key));
   let records = toSend(refs);
@@ -377,55 +375,60 @@ export function push(captures: SessionStore, dataDir: string, remoteName?: strin
   // A session held back at an earlier push (the project's check refused it, or could not run)
   // while its record went: a record on the remote names it, the remote lacks it. Each push
   // tries it again, until it goes or the team deletes it.
-  const onRemote = (id: string) => refs.has(remoteRef(policy.repoId, sessionRef(sessionKey(me, id))));
-  const heldBack = new Set(pushedRecords(project, policy, refs, history, linked).flatMap(mine).filter(id => !onRemote(id) && !deleted.has(sessionKey(me, id))));
+  const onRemote = (id: string) => refs.has({ kind: 'session', id: sessionKey(me, id) });
+  const heldBack = new Set(pushedRecords(project, refs, history, linked).flatMap(mine).filter(id => !onRemote(id) && !deleted.has(sessionKey(me, id))));
   const wanted = [...new Set([...records.flatMap(({ record }) => mine(record)), ...heldBack])];
   const sessions: PushResult['sessions'] = [];
-  const specs: string[] = [];
+  const put: Versioned[] = [];
   for (const id of wanted) {
     if (deleted.has(sessionKey(me, id))) { sessions.push({ id, state: 'deleted by the team, not pushed' }); continue; }
     const version = sessionVersion(captures, project, dataDir, policy, id);
     if (!version.sha) { sessions.push({ id, state: `not pushed: ${version.note}`, heldBack: version.note }); continue; }
-    const target = remoteRef(policy.repoId, version.ref);
-    if (refs.get(target) !== version.sha) specs.push(`${version.ref}:${target}`);
-    sessions.push({ id, state: [version.changed ? 'new version' : 'unchanged', version.note].filter(Boolean).join(', ') });
+    const item: TeamItem = { kind: 'session', id: sessionKey(me, id) };
+    // The team's store may lack a version this clone already had (a store just switched to): it goes too.
+    const sending = refs.get(item) !== version.sha;
+    if (sending) put.push({ ...item, version: version.sha });
+    const state = version.changed ? 'new version' : sending ? 'sent, unchanged here' : 'unchanged';
+    sessions.push({ id, state: [state, version.note].filter(Boolean).join(', ') });
   }
-  if (specs.length) {
-    try { git(project, ['push', '--quiet', '--no-verify', remote, ...specs]); }
-    catch (error) { throw new Error(`Sessions could not be pushed to ${remote}, so no records were pushed: ${gitError(error)}`); }
+  if (put.length) {
+    try { await store.send(put); }
+    catch (error) { throw new Error(`Sessions could not be pushed to ${remote}, so no records were pushed: ${reason(error)}`); }
   }
   let recordRedactions = 0;
   let sent = 0;
   let listed = refs;
   for (let attempt = 0; records.length; attempt++) {
-    for (const { ref } of records) recordRedactions += redactRecord(project, ref, listed.get(remoteRef(policy.repoId, ref)));
+    for (const { commit, ref } of records) recordRedactions += redactRecord(project, ref, listed.get({ kind: 'record', id: commit }));
     try {
-      git(project, ['push', '--quiet', '--no-verify', remote, ...records.map(({ ref }) => `${ref}:${remoteRef(policy.repoId, ref)}`)]);
+      const own = commitData(project).records;
+      await store.send(records.map(({ commit }) => ({ kind: 'record' as const, id: commit, version: own.version('own', commit)! })));
       // What the remote holds now: from here on, a passing guide in it is final.
-      const here = listRefs(project, 'refs/wisdom/records/'), beside = listRefs(project, FETCHED_RECORDS), finals = listRefs(project, FINAL_RECORDS);
-      setRefs(project, records.flatMap(({ ref }) => {
-        const commit = ref.slice('refs/wisdom/records/'.length), sha = here.get(ref)!;
-        const to = `${FETCHED_RECORDS}${commit}`, final = `${FINAL_RECORDS}${commit}`;
-        return [{ ref: to, sha, old: beside.get(to) }, ...(passed(recordAt(project, sha)?.guide) ? [{ ref: final, sha, old: finals.get(final) }] : [])];
+      const kept = commitData(project).records;
+      const here = kept.list('own'), beside = kept.list('team'), finals = kept.list('final');
+      kept.apply(records.flatMap(({ ref }) => {
+        const commit = ref.slice('refs/wisdom/records/'.length), sha = here.get(commit)!;
+        return [{ scope: 'team' as const, commit, version: sha, old: beside.get(commit) },
+          ...(passed(recordAt(project, sha)?.guide) ? [{ scope: 'final' as const, commit, version: sha, old: finals.get(commit) }] : [])];
       }));
       sent += records.length;
       break;
     } catch (error) {
       // Someone's push came first: settle with what they sent, and try once more.
-      if (attempt) throw new Error(`Records could not be pushed to ${remote}: ${gitError(error)}`);
-      const asked = new Map(records.map(({ ref }) => [ref, remoteRef(policy.repoId, ref)]));
-      listed = remoteRefs(project, remote, policy);
-      fetchOnly(project, remote, listed, recordRefsOf, lost);
-      changed = new Set(changedOnRemote(project, policy, listed, [...history, ...linked]));
-      sent += [...asked].filter(([ref, to]) => listed.get(to) === resolve(project, ref)).length;
+      if (attempt) throw new Error(`Records could not be pushed to ${remote}: ${reason(error)}`);
+      const asked = records.map(({ commit }) => commit);
+      listed = await store.index();
+      await bring(project, store, listed, recordItems, lost);
+      changed = new Set(changedOnRemote(project, listed, [...history, ...linked]));
+      sent += asked.filter(commit => listed.get({ kind: 'record', id: commit }) === commitData(project).records.version('own', commit)).length;
       records = toSend(listed);
     }
   }
   // Ready check: every session a pushed record names is on the remote.
-  const after = remoteRefs(project, remote, policy);
+  const after = await store.index();
   const missing = [...new Set(records.flatMap(({ record }) => record.sessions.map(s => sessionKey(s.recorder ?? me, s.id))))]
-    .filter(key => !after.has(remoteRef(policy.repoId, sessionRef(key))));
-  return { remote, sessions, records: sent, missing, lost: [...new Set(lost)], changed: [...changed], recordRedactions, links: linksFailed ? 0 : linkRefs.length, ...(linksFailed ? { linksFailed } : {}) };
+    .filter(key => !after.has({ kind: 'session', id: key }));
+  return { remote, sessions, sessionsSent: put.length, records: sent, missing, lost: [...new Set(lost)], changed: [...changed], recordRedactions, links: linksFailed ? 0 : links.length, ...(linksFailed ? { linksFailed } : {}) };
 }
 
 interface Imports { [key: string]: { commit: string; shareId: string } }
@@ -435,39 +438,37 @@ const importsFile = teamImportsFile;
  * records and links, the records those links lead to, and the teammates' sessions those records
  * name, which become read-only copies here (a newer version replaces the older one). The
  * deletion list comes whole and is applied whole, whatever the branches reach (policy 5.18). */
-export function fetchTeam(captures: SessionStore, library: SharedLibrary, dataDir: string, remoteName?: string):
-  { imported: string[]; removed: string[]; notRemoved: number; records: number; sharesKept: { session: string; share: string }[] } {
+export async function fetchTeam(captures: SessionStore, library: SharedLibrary, dataDir: string, remoteName?: string):
+  Promise<{ imported: string[]; removed: string[]; notRemoved: number; records: number; sharesKept: { session: string; share: string }[] }> {
   const project = projectOf(captures);
   const policy = policyOrThrow(project);
-  const remote = remoteName ?? policy.remote ?? 'origin';
   const me = recorderId(dataDir);
   library.finishRemovals();
-  const refs = remoteRefs(project, remote, policy);
-  const base = `refs/wisdom/${policy.repoId}/`;
-  fetchOnly(project, remote, refs, [[`${base}deleted`, DELETED]]);
+  const { remote, index: refs } = await teamIndex(project, policy, remoteName);
+  await bring(project, remote, refs, [{ kind: 'deleted', id: '' }]);
   const deleted = new Set(readDeleted(project).map(d => d.key));
   // The person's own branches, not their copies of the remote's: a merged pull request's records
   // come once they pull main, as git itself works.
   let branches: string[] = [];
   try { branches = gitText(project, ['rev-list', '--branches']).split('\n').filter(Boolean); } catch { /* no commit yet */ }
-  const reached = fetchRecordsOf(project, remote, policy, refs, branches);
-  const kept = recordRefs(project);
+  const reached = await fetchRecordsOf(project, remote, refs, branches);
+  const data = commitData(project);
+  const kept = data.records.known();
   const keys = new Set<string>();
   for (const commit of reached) {
-    const ref = kept.get(commit);
-    const bytes = ref ? readFile(project, ref, 'record.json') : undefined;
+    const version = kept.get(commit);
+    const bytes = version ? data.records.at(version) : undefined;
     let record: CommitRecord | undefined;
     try { record = bytes ? JSON.parse(bytes.toString('utf8')) as CommitRecord : undefined; } catch { record = undefined; }
     for (const s of record?.sessions ?? []) if (s.recorder && s.recorder !== me) keys.add(sessionKey(s.recorder, s.id));
   }
-  fetchOnly(project, remote, refs, [...keys].filter(key => !deleted.has(key)).map((key): Spec => [`${base}sessions/${key}`, `${FETCHED}${key}`]));
+  await bring(project, remote, refs, [...keys].filter(key => !deleted.has(key)).map((id): TeamItem => ({ kind: 'session', id })));
   const imports: Imports = fs.existsSync(importsFile(dataDir)) ? JSON.parse(fs.readFileSync(importsFile(dataDir), 'utf8')) : {};
   const imported: string[] = [], removed: string[] = [];
   const sharesKept: { session: string; share: string }[] = [];
-  for (const [ref, sha] of listRefs(project, FETCHED)) {
-    const key = ref.slice(FETCHED.length);
+  for (const [key, sha] of data.sessions.list('team')) {
     if (key.startsWith(`${me}/`) || deleted.has(key) || imports[key]?.commit === sha) continue;
-    const bytes = readFile(project, sha, 'session.wisdom-share');
+    const bytes = data.sessions.file(sha, 'session.wisdom-share');
     if (!bytes) continue;
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'wisdom-fetch-'));
     try {
@@ -489,73 +490,72 @@ export function fetchTeam(captures: SessionStore, library: SharedLibrary, dataDi
       if (library.remove(imports[key].shareId)) removed.push(key);
       delete imports[key];
     }
-    deleteRef(project, `${FETCHED}${key}`);
-    if (key.startsWith(`${me}/`)) deleteRef(project, sessionRef(key));
+    data.sessions.drop('team', key);
+    if (key.startsWith(`${me}/`)) data.sessions.drop('own', key);
   }
   writeJson(importsFile(dataDir), imports);
-  return { imported, removed, notRemoved: library.pending.length, records: listRefs(project, 'refs/wisdom/records/').size, sharesKept };
+  return { imported, removed, notRemoved: library.pending.length, records: data.records.list('own').size, sharesKept };
 }
 
 /** Add keys to the team's deletion list and remove their refs from the remote. The list is
  * shared, so another clone cannot push a deleted session back. */
-function deleteKeys(project: string, remote: string, policy: Policy, keys: string[], reason: Deleted['reason']): void {
+async function deleteKeys(project: string, remote: TeamRemote, keys: string[], why: Deleted['reason']): Promise<void> {
   if (!keys.length) return;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const refs = fetchRefs(project, remote, policy);
+    const refs = await bringEverything(project, remote, await remote.index());
     const list = readDeleted(project);
     const known = new Set(list.map(d => d.key));
     const now = new Date().toISOString();
-    for (const key of keys) if (!known.has(key)) list.push({ key, deletedAt: now, reason });
-    const parent = resolve(project, DELETED);
-    const sha = commitFiles(project, { 'deleted.json': JSON.stringify(list, null, 2) + '\n' }, `wisdom: ${reason} ${keys.length} session(s)`, parent);
-    const specs = [`${sha}:refs/wisdom/${policy.repoId}/deleted`,
-      ...keys.map(key => remoteRef(policy.repoId, sessionRef(key))).filter(ref => refs.has(ref)).map(ref => `:${ref}`)];
-    try { git(project, ['push', '--quiet', '--no-verify', remote, ...specs]); }
-    catch (error) { if (attempt) throw new Error(`The deletion could not be pushed: ${gitError(error)}`); continue; }
-    setRef(project, DELETED, sha);
-    for (const key of keys) { deleteRef(project, `${FETCHED}${key}`); deleteRef(project, sessionRef(key)); }
+    for (const key of keys) if (!known.has(key)) list.push({ key, deletedAt: now, reason: why });
+    const deletions = commitData(project).deletions;
+    const sha = deletions.write(JSON.stringify(list, null, 2) + '\n', `wisdom: ${why} ${keys.length} session(s)`, deletions.version());
+    try { await remote.send([{ kind: 'deleted', id: '', version: sha }], keys.map((id): TeamItem => ({ kind: 'session', id })).filter(item => refs.has(item))); }
+    catch (error) { if (attempt) throw new Error(`The deletion could not be pushed: ${reason(error)}`); continue; }
+    deletions.set(sha);
+    const sessions = commitData(project).sessions;
+    for (const key of keys) { sessions.drop('team', key); sessions.drop('own', key); }
     return;
   }
 }
 
 /** `wisdom team delete <session>`: by its ID, a prefix, or its full key (recorder/session). */
-export function deleteTeamSession(captures: SessionStore, dataDir: string, name: string, remoteName?: string): string {
+export async function deleteTeamSession(captures: SessionStore, dataDir: string, name: string, remoteName?: string): Promise<string> {
   const project = projectOf(captures);
   const policy = policyOrThrow(project);
-  const remote = remoteName ?? policy.remote ?? 'origin';
-  const refs = fetchRefs(project, remote, policy);
-  const prefix = `refs/wisdom/${policy.repoId}/sessions/`;
-  const keys = [...refs.keys()].filter(ref => ref.startsWith(prefix)).map(ref => ref.slice(prefix.length));
+  const { remote, index } = await teamIndex(project, policy, remoteName);
+  const refs = await bringEverything(project, remote, index);
+  const keys = refs.ids('session');
   const matches = keys.filter(key => key === name || key.split('/')[1] === refSafe(name) || (name.length >= 8 && key.split('/')[1]?.startsWith(name)));
   if (matches.length !== 1) throw new Error(matches.length ? `"${name}" matches ${matches.length} pushed sessions: ${matches.join(', ')}. Use the full key.` : `No pushed session matches "${name}".`);
-  deleteKeys(project, remote, policy, matches, 'deleted');
+  await deleteKeys(project, remote, matches, 'deleted');
   return matches[0];
 }
 
 /** `wisdom team prune`: remove pushed sessions older than the policy's retention, keeping any
  * a pushed record still names when the policy says so. */
-export function prune(captures: SessionStore, remoteName?: string, now = Date.now()): string[] {
+export async function prune(captures: SessionStore, remoteName?: string, now = Date.now()): Promise<string[]> {
   const project = projectOf(captures);
   const policy = policyOrThrow(project);
   if (!policy.retentionDays) throw new Error('wisdom-team.yaml sets no retentionDays, so nothing is pruned.');
-  const remote = remoteName ?? policy.remote ?? 'origin';
-  fetchRefs(project, remote, policy);
+  const { remote, index } = await teamIndex(project, policy, remoteName);
+  await bringEverything(project, remote, index);
   const referenced = new Set<string>();
   if (policy.keepReferenced !== false) {
-    for (const [ref] of listRefs(project, 'refs/wisdom/records/')) {
-      const bytes = readFile(project, ref, 'record.json');
+    const records = commitData(project).records;
+    for (const [, version] of records.list('own')) {
+      const bytes = records.at(version);
       const record = bytes ? JSON.parse(bytes.toString('utf8')) as CommitRecord : undefined;
       for (const s of record?.sessions ?? []) if (s.recorder) referenced.add(sessionKey(s.recorder, s.id));
     }
   }
   const cutoff = now - policy.retentionDays * 86_400_000;
-  const old = [...listRefs(project, FETCHED)].flatMap(([ref, sha]) => {
-    const key = ref.slice(FETCHED.length);
-    const meta = readFile(project, sha, 'meta.json');
+  const sessions = commitData(project).sessions;
+  const old = [...sessions.list('team')].flatMap(([key, sha]) => {
+    const meta = sessions.file(sha, 'meta.json');
     const startedAt = meta ? Date.parse(JSON.parse(meta.toString('utf8')).startedAt) : NaN;
     return Number.isFinite(startedAt) && startedAt < cutoff && !referenced.has(key) ? [key] : [];
   });
-  deleteKeys(project, remote, policy, old, 'retention');
+  await deleteKeys(project, remote, old, 'retention');
   return old;
 }
 
@@ -586,30 +586,32 @@ export function fixes(commits: CheckedCommit[]): string[] {
   ];
 }
 
-export function prCheck(cwd: string, range: string, remoteName?: string): { ok: boolean; text: string; commits: CheckedCommit[] } {
+export async function prCheck(cwd: string, range: string, remoteName?: string): Promise<{ ok: boolean; text: string; commits: CheckedCommit[] }> {
   const policy = policyOrThrow(cwd);
-  const remote = remoteName ?? policy.remote ?? 'origin';
   if (range.startsWith('-')) throw new Error(`"${range}" is not a range.`);
-  const refs = remoteRefs(cwd, remote, policy);
+  const { remote: store, index: refs } = await teamIndex(cwd, policy, remoteName);
+  const remote = store.name;
   const commits = gitText(cwd, ['rev-list', '--no-merges', '--reverse', range]).split('\n').filter(Boolean);
   // Only what the range is about (policy 5.22): its commits' records and links, and the records
   // those links lead to. Never a session: the remote's list says whether each one is there.
-  fetchRecordsOf(cwd, remote, policy, refs, commits);
+  await fetchRecordsOf(cwd, store, refs, commits);
   // A commit whose links lead to no record, and whose message names records not here (its
   // Wisdom-Record lines, the backup), can find them only by reading every record: then every
   // record comes, no session.
   const carried = [...new Set(commits.flatMap(sha => {
-    const text = recordText(cwd, sha);
+    const text = commitData(cwd).records.text(sha);
     let own: CommitRecord | undefined;
     try { own = text ? JSON.parse(text) as CommitRecord : undefined; } catch { own = undefined; }
     if (readLink(cwd, sha) && ((own && explainsAll(own)) || followLinks(cwd, sha)?.some(found => found.record))) return [];
     const ownId = own?.recordId;
     return recordIds(cwd, sha).filter(id => id !== ownId);
   }))];
-  const namedHere = new Set(recordsWithIds(cwd, carried).map(found => (JSON.parse(found.text) as CommitRecord).recordId));
-  if (carried.some(id => !namedHere.has(id))) fetchAllRecords(cwd, remote, policy, refs);
+  const namedHere = new Set(commitData(cwd).records.withIds(carried).map(found => (JSON.parse(found.text) as CommitRecord).recordId));
+  if (carried.some(id => !namedHere.has(id))) await fetchAllRecords(cwd, store, refs);
   const lines: string[] = [];
   const checked: CheckedCommit[] = [];
+  const context = { remote, requireGuides: policy.requireGuides !== false,
+    sessionOnRemote: (recorder: string, id: string) => refs.has({ kind: 'session', id: sessionKey(recorder, id) }) };
   let failed = 0;
   for (const sha of commits) {
     const subject = gitText(cwd, ['log', '-1', '--format=%s', sha]);
@@ -621,7 +623,7 @@ export function prCheck(cwd: string, range: string, remoteName?: string): { ok: 
     // link, the records its message names through their Wisdom-Record lines (the backup). A
     // record of its own that does not explain the whole commit (a teammate's rewrite) is checked
     // together with those its links add.
-    const own = recordText(cwd, sha);
+    const own = commitData(cwd).records.text(sha);
     const ownRecord = own ? JSON.parse(own) as CommitRecord : undefined;
     const linked = ownRecord && explainsAll(ownRecord) ? undefined : followLinks(cwd, sha);
     let texts: string[] = own ? [own] : [];
@@ -643,20 +645,11 @@ export function prCheck(cwd: string, range: string, remoteName?: string): { ok: 
     entry.recorded = true;
     let problems = 0;
     for (const text of texts) {
-      const record = JSON.parse(text) as CommitRecord;
-      const agent = agentWork(record);
-      const missing = record.sessions.filter(s => s.recorder && !refs.has(remoteRef(policy.repoId, sessionRef(sessionKey(s.recorder, s.id))))).map(s => s.id);
-      // The guide to write is the older commit's: the commit checked may have no agent work of its own.
-      const of = record.commit.sha === sha ? '' : `, in ${record.commit.sha.slice(0, 12)}, which it came from`;
-      const found = [
-        ...(agent && !record.guide && policy.requireGuides !== false ? [`agent work without a guide${record.guideMissing ? ` (${record.guideMissing})` : ''}${of}`] : []),
-        ...(agent && record.guide?.problems.length ? [`the guide did not pass its check: ${problemSummary(record.guide.problems)}${of}`] : []),
-        ...missing.map(id => `session ${id.slice(0, 8)} is not on ${remote}`),
-      ];
-      problems += found.length;
-      entry.problems.push(...found);
-      if (agent && record.guide && passed(record.guide)) (entry.guides ??= []).push(plainWritten(record.guide) ? 'plain' : 'model');
-      lines.push(`    ${found.length ? found.join(' · ') : [agent ? 'agent work' : 'no agent work recorded', record.guide ? `guide by ${record.guide.writer}` : '', `${record.sessions.length} sessions`].filter(Boolean).join(' · ')}`);
+      const found = checkRecord(JSON.parse(text) as CommitRecord, sha, context);
+      problems += found.problems.length;
+      entry.problems.push(...found.problems);
+      if (found.guide) (entry.guides ??= []).push(found.guide);
+      lines.push(found.line);
     }
     if (problems) failed++;
   }

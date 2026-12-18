@@ -11,6 +11,8 @@ import type { CopyNote, Lookup, SessionStore, SharedInfo, SharedSession } from '
 import { view } from '../read/views.js';
 import { names } from '../read/names.js';
 import { recorderIn } from '../team/gitrefs.js';
+import { loadFilters } from '../read-filters/load.js';
+import { FolderFiles, SESSION_FILE } from '../storage/session-files.js';
 
 // A shared file names its own sessions and files. Anything outside these shapes could write
 // outside the store's folder, so it is refused.
@@ -18,7 +20,6 @@ const safeId = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 /** A copy's folder: 16 hex characters of its share file's hash (for a share, of the file with a mark, so
  * one never shares a folder with a fetched copy of the same file). */
 const SHARE_ID = /^[a-f0-9]{16}$/;
-const safeFile =/^(?:payloads\/[a-f0-9]{64}|native-session\.jsonl|subagents\/[A-Za-z0-9][A-Za-z0-9._-]*\.jsonl)$/;
 
 interface StoreInfo { shareId: string; sourceName: string; importedAt: string; header: ShareFile['header'] }
 
@@ -256,7 +257,7 @@ export class SharedLibrary {
     const ids = new Set(share.manifests.map(manifest => manifest.captureId));
     for (const id of ids) if (!safeId.test(id)) throw new Error(`${file} names a session with an unsafe ID: ${JSON.stringify(id)}.`);
     for (const { captureId, path: name } of share.files) {
-      if (!ids.has(captureId) || !safeFile.test(name)) throw new Error(`${file} holds a file Wisdom will not write: ${JSON.stringify(`${captureId}/${name}`)}.`);
+      if (!ids.has(captureId) || !SESSION_FILE.test(name)) throw new Error(`${file} holds a file Wisdom will not write: ${JSON.stringify(`${captureId}/${name}`)}.`);
     }
     if (share.records.some(({ captureId, record }) => !ids.has(captureId) || record.captureId !== captureId)) throw new Error(`${file} holds records for a session it does not describe.`);
 
@@ -279,9 +280,7 @@ export class SharedLibrary {
     } finally { database.close(); }
     for (const { captureId, path: name, encoding, content } of share.files) {
       if (!kept.has(captureId)) continue;
-      const out = path.join(building, captureId, name);
-      fs.mkdirSync(path.dirname(out), { recursive: true });
-      fs.writeFileSync(out, encoding === 'utf8' ? content : Buffer.from(content, 'base64'));
+      new FolderFiles(path.join(building, captureId)).write(name, Buffer.from(content, encoding));
     }
     writeJson(path.join(building, 'info.json'), { shareId, sourceName: path.basename(file), importedAt: new Date().toISOString(), header: share.header } satisfies StoreInfo);
     fs.renameSync(building, target);
@@ -402,12 +401,15 @@ export async function readLedger(captures: Captures, library: SharedLibrary, inp
   const named = typeof ref === 'string' && ref !== 'latest' ? library.name(captures, ref) : undefined;
   // A commit's steps can be in this project's sessions or in teammates' fetched copies, each found by its recorder.
   const lookup = library.lookup(captures);
-  if (named && named.store !== captures) return ledger(named.store, { ...(input as object), capture: named.captureId }, [], undefined, named.copy);
+  // Filters are this project's, whichever store holds the session; found only for an open.
+  const asked = input as { open?: unknown; filter?: unknown; raw?: unknown };
+  const filters = asked?.open && !asked.raw ? await loadFilters(Array.isArray(asked.filter) ? asked.filter.map(String) : [], captures.dataDir, path.dirname(captures.dataDir)) : undefined;
+  if (named && named.store !== captures) return ledger(named.store, { ...(input as object), capture: named.captureId }, [], undefined, named.copy, filters);
   const request = named ? { ...(input as object), capture: named.captureId } : input;
   // A search builds its index first, letting other requests in between sessions.
   const shared = library.sessions(captures.database.manifests().map(m => m.captureId));
   await prepareSearch(captures, request, shared);
-  return ledger(captures, request, shared, lookup);
+  return ledger(captures, request, shared, lookup, undefined, filters);
 }
 
 /** A dashboard read, routed the same way. Exports stay with this project's own sessions. */

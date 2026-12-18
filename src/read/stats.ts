@@ -1,4 +1,3 @@
-import fs from 'node:fs';
 import type { SessionStore } from '../storage/store.js';
 import { workspaceKey } from '../storage/database.js';
 import { resumeCommands } from '../harnesses/index.js';
@@ -141,7 +140,7 @@ export function stats(captures: SessionStore, request: { workspaceRoot?: string 
       tokens: tokensByCapture.get(manifest.captureId) ?? emptyTokens(),
       links: links.get(manifest.captureId) ?? [],
       // Records survive in SQLite, but bodies, patches and transcript copies live in this folder.
-      evidenceMissing: !fs.existsSync(captures.get(manifest.captureId).dir) || undefined };
+      evidenceMissing: !captures.get(manifest.captureId).files.exists() || undefined };
   }).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
 
   const harnesses = new Map<string, any>();

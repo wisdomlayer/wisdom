@@ -1,0 +1,16 @@
+session golden-session-1 · claude-code · recording · version 29
+resume with: claude --resume golden-session-1 (in <root>/project)
+workspace <root>/project
+started <time>
+2 turns · 5 tool calls · 1 failed · 3 changes · 1 subagent · 0 tokens
+
+t1  in        Write a notes file, run the tests, and count the files.
+    out       I'll **write** it first.
+    3 tool calls · 1 failed · changed notes.md, test-output.log
+    subagent a1 (Explore) · 1 tool call · no changes
+
+t2  in        Make two say TWO.
+    out       Done. (from hook)
+    1 tool call · changed a.ts
+
+complete · 14 lines

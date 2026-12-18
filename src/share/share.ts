@@ -8,6 +8,7 @@ import { wisdomVersion } from '../setup/doctor.js';
 import { hash } from '../storage/ledger.js';
 import type { LedgerRecord, Manifest } from '../core/schema.js';
 import { maskSecret, redactSecrets, scanSecrets } from './secrets.js';
+import { FolderFiles, TRANSCRIPT } from '../storage/session-files.js';
 
 /** A share file is gzipped JSON lines: a header, each session's manifest and records, its
  * evidence files, and an end line. Plain records, not a database, so it can be read without
@@ -68,15 +69,16 @@ function pieces(session: Exported): { pieces: Piece[]; unscanned: number } {
     if (record.patchRef) owners.set(`payloads/${record.patchRef}`, at(record, `patch of ${record.path}`));
   }
   const transcript = records.filter(record => record.sourceOffset !== undefined);
+  const folder = new FolderFiles(dir);
   const result: Piece[] = records.map(record => ({ captureId, record, encoding: 'utf8', text: JSON.stringify(record), place: () => at(record) }));
   let unscanned = 0;
   for (const file of files) {
-    let bytes = fs.readFileSync(path.join(dir, file));
-    if (file === 'native-session.jsonl') bytes = bytes.subarray(0, nativeBytes);
+    let bytes = folder.read(file);
+    if (file === TRANSCRIPT) bytes = bytes.subarray(0, nativeBytes);
     const text = bytes.toString('utf8');
     const utf8 = Buffer.from(text, 'utf8').equals(bytes);
     if (!utf8) unscanned++;
-    const place = file === 'native-session.jsonl'
+    const place = file === TRANSCRIPT
       ? (index: number) => {
           const offset = Buffer.byteLength(text.slice(0, index));
           const record = transcript.find(r => offset >= r.sourceOffset! && offset < r.sourceOffset! + (r.sourceLength ?? 0));
@@ -133,7 +135,7 @@ function redactTranscripts(pieces: Piece[], values: Map<string, string>): Map<st
   const result = new Map<string, { text: string; lines: Map<number, { offset: number; length: number }> }>();
   if (!values.size) return result;
   for (const piece of pieces) {
-    if (piece.path !== 'native-session.jsonl' || piece.encoding !== 'utf8') continue;
+    if (piece.path !== TRANSCRIPT || piece.encoding !== 'utf8') continue;
     const lines = new Map<number, { offset: number; length: number }>();
     let from = 0, to = 0, text = '';
     // Each line keeps its newline, as the byte offsets count it.
@@ -160,7 +162,7 @@ export function writeShare(draft: ShareDraft, redact: Finding[], out: string): {
   }
   const transcripts = redactTranscripts(draft.pieces, values);
   for (const piece of draft.pieces) {
-    const text = piece.path === 'native-session.jsonl' && transcripts.has(piece.captureId) ? transcripts.get(piece.captureId)!.text
+    const text = piece.path === TRANSCRIPT && transcripts.has(piece.captureId) ? transcripts.get(piece.captureId)!.text
       : piece.encoding === 'utf8' ? redactSecrets(piece.text, values) : piece.text;
     if (text !== piece.text && piece.path) edited.add(`${piece.captureId}/${piece.path}`);
     if (piece.record) {

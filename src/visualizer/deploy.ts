@@ -28,7 +28,7 @@ import { createSign, randomBytes } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline/promises';
 import { gitText, POLICY_FILE, readPolicy, topLevel } from '../team/gitrefs.js';
-import { repositoryFromUrl } from '../team/github.js';
+import { isPublicRepository, repositoryFromUrl } from '../git-host/index.js';
 import { defaultBranch, workflowFile as relinkWorkflowFile } from '../team/relink.js';
 import { teamWorkflowText } from './ci.js';
 
@@ -158,8 +158,8 @@ export async function deployCommits(cwd: string, io: DeployIO, options: { public
   const written: string[] = [];
 
   // ----- 1. private or public -----
-  let isPublic = false;
-  try { const answer = await io.fetch(`${io.api}/repos/${repository}`, { headers: { 'User-Agent': 'wisdom-commits' } }); isPublic = answer.status === 200 && (await answer.json()).private === false; } catch { /* unknown: private */ }
+  // Unknown counts as private.
+  const isPublic = await isPublicRepository(repository, io.fetch, io.api);
   let open = !!options.public;
   if (open && !isPublic) {
     io.say(`${repository} is private, or GitHub would not say. Without a sign-in, anyone with the dashboard's link would read its commits and every recorded session.`);

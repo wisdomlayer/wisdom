@@ -6,7 +6,7 @@ schema is `ledgerSchema` in [src/core/schema.ts](../src/core/schema.ts).
 
 ## Requests
 
-One tool (`ledger` over MCP, `POST /ledger` over HTTP, `glance`/`open` in the CLI), nine parameters:
+One tool (`ledger` over MCP, `POST /ledger` over HTTP, `glance`/`open` in the CLI), eleven parameters:
 
 | Parameter | Meaning |
 | --- | --- |
@@ -19,6 +19,8 @@ One tool (`ledger` over MCP, `POST /ledger` over HTTP, `glance`/`open` in the CL
 | `since` | With `search` or `file`: only turns from this day on (`YYYY-MM-DD`), from midnight in this machine's time zone. The answer names that moment in UTC: `since 2026-12-01 (from 2026-11-30 18:30Z, midnight here)`. |
 | `from` | Line to continue from, as a limited response's last line states. |
 | `at` | Read version to pin. Every response states its version. |
+| `filter` | With `open` (`--filter NAME`, repeatable): read filters to run, such as `["test-failures"]`. See [filters](usage.md#filters). |
+| `raw` | With `open` (`--raw`): every item whole, with no filter, even those `wisdom-team.yaml` switches on. |
 
 Exactly one of `glance` and `open` is sent. Errors say what to send instead.
 
@@ -40,6 +42,11 @@ Exactly one of `glance` and `open` is sent. Errors say what to send instead.
 Positions are stable at a version: records are append-only, so a number never moves to
 other evidence.
 
+What a version pins: every record and position, each session's turns, and which sessions the
+session list shows (one begun after that version is not in it). What it does not pin, because it
+is not a record: a session's status and end time (`recording`, `closed`) and a commit's guide
+(kept in git), both shown as they are now; and shared copies, which have versions of their own.
+
 ## Response grammar
 
 | Text | Meaning |
@@ -55,6 +62,9 @@ other evidence.
 | `change  path · p3 · not made by a recorded tool call` | A change inside a turn with no tool running. |
 | `not recorded  …` | A recording gap or a recovery gap, as the recorder logged it. |
 | `unreadable  record …` | A stored body could not be read; the reason follows. |
+| `filters  test-failures · open t3 --raw for every item whole` | Under an open's first line: the filters that ran on this reply. |
+| `filtered by test-failures: 212 passing test lines · open t3/c2 --raw for all` | Under an item a filter changed: what it left out, and the request that shows the item whole. |
+| `filter NAME did not run: …` / `filter NAME failed: …; showing it whole` | A filter that was not found, not trusted, or named twice, or that failed on this item: the read goes on with the item whole. |
 | `⤷ ` | The continued piece of a line longer than 2,000 characters. |
 | `complete · N lines` | The whole answer. |
 | `limited · lines 1–N of M · continue: {…}` | The answer stopped at the ceiling (80,000 characters). Send the request shown. |
@@ -104,7 +114,8 @@ copies are searched at their own versions.
 ## Commits
 
 `glance` with `commit` reads a git commit through the recordings. Nothing is stored; the
-same commit at the same version gives the same text. It is implemented in
+same commit at the same version gives the same text, apart from its guide, which is shown as it is
+now (a guide written later appears in an earlier version's reading). It is implemented in
 [src/team/commits.ts](../src/team/commits.ts).
 
 | Text | Meaning |
@@ -127,13 +138,11 @@ same commit at the same version gives the same text. It is implemented in
 | `(session not available)` | A kept step whose session is not here: deleted (by the team, or here), or this machine's own and gone. |
 | `guide · written by claude-haiku-5-5 via Claude Code, <time> · derived, not evidence · …` | A model's account of the commit for reviewers, written after it (team mode). The line ends with what Wisdom's check found: that it covers every piece and its citations exist (not that it is right), or what did not pass. |
 | `… for alice (git name, unverified)` | The git name on the machine that wrote the guide (team mode). Git does not check it. |
-| `guide · written by Wisdom, no model` | Team mode, unless the person turned model guides on (`wisdom guide model on`): Wisdom wrote the guide from the record, naming each turn that made part of the commit and quoting its request. It says nothing about why beyond those requests. Before 0.6.2 the label ended `(wisdom guide off)`. |
+| `guide · written by Wisdom, no model` | Team mode, unless the person turned model guides on (`wisdom guide model on`): Wisdom wrote the guide from the record, naming each session behind the commit and its last point. It does not say why. Before 0.6.2 the label ended `(wisdom guide off)`. |
 | `record kept later, <time>, because the job after the commit did not finish; …` | A commit's record kept by recovery (the next push, `wisdom guide <commit>`, or the daemon starting the job again) more than two minutes after the commit. It reads the recordings up to the commit's time, like one kept at commit time. |
 | `guide · plain, built from the record now, no model · derived, not evidence · not stored; …` | Local mode, a kept record with agent work and no stored guide: the same plain guide, built from the record each time it is read and never stored. The line ends with `wisdom guide <commit>`, which has a model write one. |
-| `Asked in t2: "<request>" [… N more characters: open t2 to read it all]` | In a plain guide: a request longer than 300 characters, cut, with how to read the rest. |
 | `guide · none: <reason>` | A commit with agent work and no guide, and why: no writer installed, the writer failed. |
-| `<session>  <harness>  t1/c2 · window t1–t4` | Under `sessions` in a commit's record: the turns of that session its guide covers, from the person's previous commit on the branch up to this one. |
-| `window: since your previous commit on this branch, <commit> (<time>)` | Where the guide's window starts. Without an earlier commit of theirs on the branch: `from the start of these sessions`. |
+| `<session>  <harness>  t1/c2 · last point t4` | Under `sessions` in a commit's record: the steps that made it, and the last turn begun when the commit was made. Everything before it, back to the session's start, is the commit's history. Before 0.11 this line gave a window that began at the person's previous commit. |
 | `its message carries N recorded commits through their Wisdom-Record lines` | A commit made from others (a squash merge, a cherry-pick) with no [link](team.md#commit-links): their records follow, each under `── carried: <commit>`. The backup way; a link is read first. |
 | `squash merge of PR #12, from GitHub's pull request: it came from 2 commits; their records follow` | A commit with no record of its own and a [link](team.md#commit-links): how it was made (`amended`, `rebased`, `squash merge of PR #n`, `rebase merge of PR #n`, `history rewritten by git filter-repo`, `rewritten`) and on what basis (`git reported the rewrite`, `from GitHub's pull request`, `from git filter-repo's commit map`, `paired by patch-id: the same change`, `paired by position only, since its change differs: a weaker link`). Each record follows under `── from: <commit>`; `through <commit>: …` when it took a link of a link. |
 | `no record of this commit is here: not pushed, or made without Wisdom (wisdom team fetch)` | Under `── from:`, a commit the link names whose record is not in this clone. |

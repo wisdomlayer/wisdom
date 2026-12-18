@@ -181,20 +181,6 @@ export const FETCHED_RECORDS = 'refs/wisdom/fetched/records/';
 export const FINAL_RECORDS = 'refs/wisdom/final/';
 export const FETCHED_LINKS = 'refs/wisdom/fetched/links/';
 
-/** A commit's record as text: this clone's own, else a copy `git pull` brought. */
-export function recordText(cwd: string, commit: string): string | undefined {
-  return (readFile(cwd, recordRef(commit), 'record.json') ?? readFile(cwd, `${FETCHED_RECORDS}${commit}`, 'record.json'))?.toString('utf8');
-}
-
-/** Every commit with a record here, own or fetched, and the ref that holds it (own first). */
-export function recordRefs(cwd: string): Map<string, string> {
-  const found = new Map<string, string>();
-  for (const prefix of ['refs/wisdom/records/', FETCHED_RECORDS]) {
-    for (const [ref] of listRefs(cwd, prefix)) { const commit = ref.slice(prefix.length); if (!found.has(commit)) found.set(commit, ref); }
-  }
-  return found;
-}
-
 /** `git patch-id --stable` of a commit against its first parent: a hash of the change itself,
  * with line numbers and whitespace left out, so a commit moved onto another base keeps it.
  * Undefined for a merge, a commit with no change, or one this clone does not have. */
@@ -235,6 +221,13 @@ export interface Policy {
    * settings are ignored, so every teammate's guides are written the same way. A person still
    * decides whether a model writes theirs (`wisdom guide model on`; off by default). */
   guides?: { model?: string; command?: string; turns?: number; timeoutSeconds?: number; extra?: string };
+  /** Read filters (src/read-filters/): `on` runs these on every `open` here unless it asks
+   * --raw; `files` are the team's own filter files, paths from the repository's top, each run
+   * only after `wisdom team trust` on that machine, by its exact content. */
+  filters?: { on?: string[]; files?: string[] };
+  /** Where the team's sessions, records and links live (team/team-store/). `git`, the default:
+   * hidden refs in `remote`. Another store needs the Wisdom enterprise package. */
+  store?: string;
 }
 
 /** Every `Wisdom-Record:` line in a commit's message, last first: a squash or a revert can
@@ -244,20 +237,6 @@ export function recordIds(cwd: string, commit: string): string[] {
     const message = gitText(cwd, ['log', '-1', '--format=%B', commit]);
     return [...message.matchAll(/^Wisdom-Record:\s*(r-[a-f0-9]{8,})\s*$/gm)].map(match => match[1]).reverse();
   } catch { return []; }
-}
-
-/** Records here (own or fetched) whose `Wisdom-Record:` line is one of these, found by reading each record. */
-export function recordsWithIds(cwd: string, ids: string[]): { commit: string; text: string }[] {
-  if (!ids.length) return [];
-  const found: { commit: string; text: string }[] = [];
-  for (const [commit, ref] of recordRefs(cwd)) {
-    const bytes = readFile(cwd, ref, 'record.json');
-    if (!bytes) continue;
-    const text = bytes.toString('utf8');
-    const id = /"recordId":\s*"([^"]+)"/.exec(text)?.[1];
-    if (id && ids.includes(id)) found.push({ commit, text });
-  }
-  return found.sort((a, b) => ids.indexOf(/"recordId":\s*"([^"]+)"/.exec(a.text)![1]) - ids.indexOf(/"recordId":\s*"([^"]+)"/.exec(b.text)![1]));
 }
 
 export const POLICY_FILE = 'wisdom-team.yaml';
@@ -299,6 +278,12 @@ export function readPolicy(cwd: string): Policy | undefined {
   if (guides?.turns !== undefined && !(Number.isInteger(guides.turns) && guides.turns >= 5 && guides.turns <= 60)) throw wrong('turns', 'a whole number from 5 to 60');
   if (guides?.timeoutSeconds !== undefined && !(Number.isInteger(guides.timeoutSeconds) && guides.timeoutSeconds >= 30 && guides.timeoutSeconds <= 300)) throw wrong('timeoutSeconds', 'a whole number from 30 to 300');
   if (guides?.extra !== undefined && (typeof guides.extra !== 'string' || guides.extra.length > 2000)) throw wrong('extra', 'text of at most 2,000 characters');
+  if (policy.store !== undefined && (typeof policy.store !== 'string' || !/^[a-z][a-z0-9-]*$/.test(policy.store))) throw new Error(`${file}: store must be a store's name, such as git.`);
+  const filters = policy.filters;
+  const words = (value: unknown, test: (item: string) => boolean) => value === undefined || Array.isArray(value) && value.every(item => typeof item === 'string' && test(item));
+  if (filters !== undefined && (typeof filters !== 'object' || filters === null || Object.keys(filters).some(key => key !== 'on' && key !== 'files'))) throw new Error(`${file}: filters may hold on and files only.`);
+  if (!words(filters?.on, item => /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(item))) throw new Error(`${file}: filters.on must be a list of filter names, such as [test-failures].`);
+  if (!words(filters?.files, item => /\.m?js$/.test(item) && !path.isAbsolute(item) && !item.split(/[\\/]/).includes('..'))) throw new Error(`${file}: filters.files must be a list of .mjs or .js paths inside the repository.`);
   return policy;
 }
 
@@ -334,6 +319,7 @@ export function writePolicy(cwd: string): { file: string; policy: Policy; create
 version: 1
 repoId: ${policy.repoId}
 remote: origin              # where sessions and commit records are pushed
+# store: git                # where the team's sessions and records live: git (hidden refs in remote)
 identity: true              # each pushed session names its recorder's git name and email
 requireGuides: true         # an agent commit needs a guide that passed its check
 keepReferenced: true        # prune keeps sessions a commit record still points to
@@ -346,6 +332,9 @@ keepReferenced: true        # prune keeps sessions a commit record still points 
 #   timeoutSeconds: 150     # give up on one guide after this long
 #   extra: ""               # the team's own instruction, e.g. "Name the tests run."
 #   command: ""             # another writer: reads the prompt on stdin and prints the guide (needs wisdom team trust)
+# filters:                  # read filters for agents (docs/usage.md#filters); --raw always shows an item whole
+#   on: [test-failures]     # run on every open, labelled where they leave something out
+#   files: []               # the team's own filter files (each person runs them only after: wisdom team trust)
 `);
   return { file, policy, created: true };
 }

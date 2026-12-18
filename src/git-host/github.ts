@@ -1,4 +1,4 @@
-import { gitText } from './gitrefs.js';
+import { gitText } from '../team/gitrefs.js';
 
 /** The one place Wisdom asks GitHub anything: which pull request made a commit on the default
  * branch, and which commits that pull request had (`wisdom team relink`, in the CI job after a
@@ -6,7 +6,9 @@ import { gitText } from './gitrefs.js';
  * the Commits build in CI, each pull request's title, state, branch and author, the open ones,
  * and the GitHub username behind each of their commits (usernames only, policy: never an email
  * in what is shown). Read-only but for one write: the check run `wisdom team check` posts on a pull
- * request (postCheckRun). Another forge (GitLab) would be another module with the same questions.
+ * request (postCheckRun). Besides, for the deployment and the Wisdom server: whether the repository
+ * is public (isPublicRepository), and whether a person may read it (mayRead, policy 11.12). Another
+ * forge (GitLab) would be another module with the same questions, behind git-host/index.ts.
  *
  * Where: GITHUB_API_URL (GitHub Enterprise, or a test's stand-in), else api.github.com.
  * Which repository: GITHUB_REPOSITORY (set in GitHub Actions), else the remote's URL.
@@ -60,6 +62,11 @@ export interface GitHubApi {
   /** The issues each pull request is linked to, in this repository (GitHub's GraphQL API, the only one
    * that knows them). Needs a token that may read pull requests and issues. */
   linkedIssues(numbers: number[]): Promise<Map<number, IssueRef[]>>;
+  /** Whether anyone may read the repository without signing in; false when GitHub will not say. */
+  isPublic(): Promise<boolean>;
+  /** Whether the person this token belongs to may read the repository (policy 11.12), or unknown
+   * when GitHub cannot be asked. */
+  canRead(token: string): Promise<'yes' | 'no' | 'unknown'>;
 }
 
 function detail(pull: any, repository: string): PullDetail {
@@ -162,7 +169,31 @@ export function githubApi(cwd: string, remote: string, env: NodeJS.ProcessEnv = 
       }
       return found;
     },
+    isPublic: () => isPublicRepository(repository!, fetch, base),
+    canRead: token => mayRead(fetch, base, repository!, token),
   };
+}
+
+const API = 'https://api.github.com';
+
+/** Whether anyone may read the repository without signing in: GitHub says so to an anonymous
+ * question; anything else (private, unknown, GitHub down) is false. */
+export async function isPublicRepository(repository: string, ask: typeof fetch = fetch, api = API): Promise<boolean> {
+  try { const answer = await ask(`${api}/repos/${repository}`, { headers: { 'User-Agent': 'wisdom-commits' } }); return answer.status === 200 && (await answer.json()).private === false; }
+  catch { return false; }
+}
+
+/** Whether this token's person may read the repository: GitHub's own answer, or unknown. The same
+ * rule as the deployed gate's own copy (visualizer/gate.ts, which cannot import this file); a test
+ * keeps the two giving the same verdict. */
+export async function mayRead(ask: typeof fetch, api: string, repo: string, token: string): Promise<'yes' | 'no' | 'unknown'> {
+  try {
+    const response = await ask(`${api}/repos/${repo}`, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'wisdom-commits' } });
+    if (response.status === 200) { const body = await response.json() as { permissions?: { pull?: boolean } }; return body.permissions?.pull === true ? 'yes' : 'no'; }
+    // 401: the token is no longer good; 403/404: GitHub will not show this person the repository.
+    if (response.status === 401 || response.status === 403 || response.status === 404) return 'no';
+    return 'unknown';
+  } catch { return 'unknown'; }
 }
 
 /** What `wisdom team check` reports on a pull request (GitHub's check run): a title, a summary and

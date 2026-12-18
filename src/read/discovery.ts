@@ -1,4 +1,3 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import { forRecord, type CopyNote, type Lookup, type SessionStore, type SharedInfo, type SharedSession } from '../storage/store.js';
 import { ledgerSchema, type LedgerRecord, type LedgerRequest, type Manifest } from '../core/schema.js';
@@ -7,11 +6,16 @@ import { betterResult, conversation, type Change, type Subagent, type TurnItem }
 import { nameOne } from './names.js';
 import { SearchIndex, type KeptTurn, type SearchHit, type SearchQuery, type SearchSession, type SearchTurn } from './search.js';
 import { adapter, sessionPlace } from '../harnesses/index.js';
-import { agentWork, explainsAll, projectOf, readCommit, toRecord, windowStart, windowTurns, workFor, type CommitInfo, type CommitRecord, type RecordStep, type Target } from '../team/commits.js';
-import { gitText, patchId, readFile, readPolicy, recordRef, recordText, recorderIn, refSafe } from '../team/gitrefs.js';
+import { agentWork, explainsAll, lastPoint, projectOf, readCommit, type CommitRecord, type RecordStep } from '../team/commits.js';
+import { attribute } from '../commit-rules/attribution.js';
+import { sessionItems, type AssembledTurn } from '../session-model/session.js';
+import { sessionLinks } from '../session-model/links.js';
+import { applyFilters } from '../read-filters/apply.js';
+import type { LoadedFilters } from '../read-filters/load.js';
+import { gitText, patchId, readPolicy, recorderIn, refSafe } from '../team/gitrefs.js';
+import { commitData } from '../commit-data/index.js';
 import { addedTo, carriedRecords, followLinks, linkWords, readLink, type CommitLink } from '../team/links.js';
 import { plainGuide, problemSummary, writtenBy } from '../team/plain.js';
-import { wisdomVersion } from '../setup/doctor.js';
 
 /** The agent-facing ledger. Two moves over one session: glance (its shape and one entry
  * per turn) and open (one position, whole). Responses are plain text in recorded order.
@@ -30,12 +34,15 @@ type Context = { captures: SessionStore; version: number; manifest: Manifest; re
  * which of a session's copies this store is, when there are several (policy 5.39). */
 export function ledger(captures: SessionStore, input: unknown, shared: SharedSession[] = [],
   stores: Lookup = id => captures.database.manifests().some(m => m.captureId === id) ? captures : undefined,
-  copy?: CopyNote): string {
+  copy?: CopyNote, filters?: LoadedFilters): string {
   const parsed = ledgerSchema.safeParse(input);
   if (!parsed.success) throw new Error(`Invalid ledger request. ${parsed.error.issues.map(i => `${i.path.join('.') || 'request'}: ${i.message}`).join('; ')}. `
     + 'Use { glance: true } to list sessions, { capture, glance: true } for one session, or { capture, open: "t1" }.');
   const request = parsed.data;
   if (!!request.glance === !!request.open) throw new Error('Send exactly one of glance or open.');
+  if ((request.filter || request.raw) && !request.open) throw new Error('filter and raw go with open: { capture, open: "t3", filter: ["test-failures"] }.');
+  if (request.filter && request.raw) throw new Error('Send either filter or raw: raw shows every item whole.');
+  if (request.filter && !filters) throw new Error('Filters are found and run by the daemon: read through wisdom open or the ledger tool.');
   const version = evidenceVersion(captures, request.at);
   if (request.commit !== undefined) {
     if (!request.glance || request.capture) throw new Error('commit goes with glance and no capture: { glance: true, commit: "HEAD" }.');
@@ -51,7 +58,7 @@ export function ledger(captures: SessionStore, input: unknown, shared: SharedSes
   if (!request.capture) throw new Error('open needs capture: an ID from glance, or "latest".');
   const manifest = resolveCapture(captures, request.capture, version);
   const context: Context = { captures, version, manifest, reader: new EvidenceReader(captures), copy };
-  return request.glance ? glance(context, request.from) : open(context, request.open!, request.from);
+  return request.glance ? glance(context, request.from) : open(context, request.open!, request.from, request.raw ? undefined : filters);
 }
 
 export function resolveCapture(captures: SessionStore, ref: string, version: number): Manifest {
@@ -260,7 +267,9 @@ function wisdomReads(context: Context, records: LedgerRecord[]): { calls: number
 // ---------- glance ----------
 
 function sessions(captures: SessionStore, version: number, shared: SharedSession[], from?: number): string {
-  const manifests = captures.database.manifests().sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  // Only the sessions that had a record at this version: one begun later is not in it.
+  const existed = captures.database.sessionVersions(version);
+  const manifests = captures.database.manifests().filter(m => existed.has(m.captureId)).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   if (!manifests.length && !shared.length) return respond(['No sessions are recorded yet.'], from, { glance: true, at: version });
   const counts = new Map(captures.database.sql.prepare(`SELECT capture_id AS id, count(*) AS n FROM records
     WHERE type='input' AND json_extract(body,'$.agentId') IS NULL AND revision<=? GROUP BY capture_id`).all(version)
@@ -319,7 +328,7 @@ function glance(context: Context, from?: number): string {
   ];
   const reads = wisdomReads(context, records);
   if (reads.calls) lines.push(`read Wisdom · ${plural(reads.calls, 'call')} · ${plural(reads.chars, 'character')} returned, about ${number(Math.ceil(reads.chars / 4))} tokens`);
-  if (!fs.existsSync(ledger.dir)) lines.push('evidence folder missing: inputs, outputs and patches cannot be read');
+  if (!ledger.files.exists()) lines.push('evidence folder missing: inputs, outputs and patches cannot be read');
   // A kind that repeats three or more times is one line with its count, first and last.
   // Every gap stays a record; only the glance line is shared.
   const gaps = records.filter(r => r.type === 'gap');
@@ -631,7 +640,7 @@ function searchTurns(context: Context, held: ReadonlyMap<string, string> = new M
 
 /** Where a recorded change sits in its session, as a position that can be opened:
  * the call it was observed during, or its turn or subagent when no call was running. */
-function positioner(captures: SessionStore, version: number): (record: LedgerRecord) => string {
+export function positioner(captures: SessionStore, version: number): (record: LedgerRecord) => string {
   const sessions = new Map<string, { s: Shape; items: Map<string, TurnItem[]> }>();
   return record => {
     let session = sessions.get(record.captureId);
@@ -663,27 +672,6 @@ function positioner(captures: SessionStore, version: number): (record: LedgerRec
   };
 }
 
-/** A commit's record, worked out from this store's recordings. `target` defaults to the
- * commit against its first parent; `made` says whether it is kept at commit time or only shown. */
-export function buildRecord(captures: SessionStore, version: number, project: string, commit: CommitInfo,
-  extra: { made: 'commit' | 'later' | 'now'; recorder?: string; target?: Target }): CommitRecord {
-  const target = extra.target ?? { parent: commit.parent, rev: commit.sha, until: Date.parse(commit.committedAt) };
-  const files = workFor(captures, version, project, target);
-  const record = toRecord(files, positioner(captures, version), id => captures.get(id).manifest.harness,
-    { commit, made: extra.made, madeAt: new Date().toISOString(), wisdomVersion: wisdomVersion(), recorder: extra.recorder });
-  // A record kept at commit time names the window its guide covers: since this person's
-  // previous commit on the branch, and each session's turns inside it.
-  if (extra.made !== 'now' && extra.recorder && record.sessions.length) {
-    const since = windowStart(project, extra.recorder, commit.parent);
-    record.window = { ...(since ? { since } : {}), until: commit.committedAt };
-    for (const session of record.sessions) {
-      const turns = windowTurns(captures, session.id, since ? Date.parse(since.at) : undefined, target.until, session.positions);
-      if (turns) session.turns = turns;
-    }
-  }
-  return record;
-}
-
 /** Has the session a step cites still got that exact change? Each step is checked on its own. */
 export type StepState = 'ok' | 'changed' | 'missing';
 export function checkStep(stores: (id: string) => SessionStore | undefined, step: RecordStep): StepState {
@@ -713,7 +701,8 @@ function commitGlance(captures: SessionStore, version: number, ref: string, from
   // A record worked out now names this project's own sessions only; a kept one's are found through it (renderRecord).
   const harnessOf = (id: string) => captures.database.manifests().find(m => m.captureId === id)?.harness;
   const next = { glance: true as const, commit: commit.sha, at: version };
-  const keptText = recordText(project, commit.sha);
+  const data = commitData(project);
+  const keptText = data.records.text(commit.sha);
   const kept: CommitRecord | undefined = keptText ? JSON.parse(keptText) : undefined;
   // A commit git or GitHub rewrote: its links lead to the records of the commits it came from
   // (links.ts). Read first; the message's Wisdom-Record lines are the backup.
@@ -727,12 +716,12 @@ function commitGlance(captures: SessionStore, version: number, ref: string, from
   const carried = linked?.some(item => item.record) ? [] : carriedRecords(project, commit.sha, kept);
   const recorder = recorderIn(captures.dataDir);
   let deleted: Set<string>;
-  try { deleted = new Set((JSON.parse(readFile(project, 'refs/wisdom/deleted', 'deleted.json')?.toString('utf8') ?? '[]') as { key: string }[]).map(d => d.key)); }
+  try { deleted = new Set((JSON.parse(data.deletions.read()?.toString('utf8') ?? '[]') as { key: string }[]).map(d => d.key)); }
   catch { deleted = new Set(); }
   const reader = { recorder, madeHere: committedHere(project, commit.sha), deleted };
   const lines = kept ? renderRecord(kept, version, stores, harnessOf, !readPolicy(project), reader)
     : linked?.length || carried.length ? [`commit ${commit.sha.slice(0, 12)} · ${commit.subject} · version ${version}`, 'no record of its own', `the commit's own diff: git show ${commit.sha.slice(0, 12)}`]
-    : renderRecord(buildRecord(captures, version, project, commit, { made: 'now' }), version, undefined, harnessOf, false, reader);
+    : renderRecord(attribute(captures, version, project, commit, { made: 'now' }), version, undefined, harnessOf, false, reader);
   // A link says where it came from; the records it leads to follow where its own leaves something
   // unexplained, else how to read them.
   if (kept && link) lines.push('', `${linkWords(link)}, from ${link.from.map(sha => sha.slice(0, 12)).join(', ')}${changeNote(project, commit.sha, link)}`,
@@ -764,7 +753,7 @@ function changeNote(project: string, commit: string, link: CommitLink): string {
   if (link.from.length !== 1 || link.basis === 'order') return '';
   const now = patchId(project, commit);
   let before: string | undefined;
-  try { before = (JSON.parse(recordText(project, link.from[0]) ?? 'null') as CommitRecord | null)?.patchId; } catch { before = undefined; }
+  try { before = (JSON.parse(commitData(project).records.text(link.from[0]) ?? 'null') as CommitRecord | null)?.patchId; } catch { before = undefined; }
   before ??= patchId(project, link.from[0]);
   return now && before && now !== before ? '; its change differs from the commit it came from (edited in the rewrite)' : '';
 }
@@ -861,12 +850,10 @@ export function renderRecord(record: CommitRecord, version: number | undefined, 
     const order = (a: string, b: string) => { const [x, y] = [rank(a), rank(b)]; return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; };
     for (const [id, positions] of used) {
       const known = record.sessions.find(s => s.id === id);
-      const window = known?.turns ? ` · window ${known.turns[0] === known.turns[1] ? `t${known.turns[0]}` : `t${known.turns[0]}–t${known.turns[1]}`}` : '';
-      lines.push(`${INDENT}${nameOf(id) ?? id}  ${harnessOf(id) ?? known?.harness ?? '?'}  ${[...positions].sort(order).join(', ')}${window}`);
+      const point = known && lastPoint(known);
+      lines.push(`${INDENT}${nameOf(id) ?? id}  ${harnessOf(id) ?? known?.harness ?? '?'}  ${[...positions].sort(order).join(', ')}${point ? ` · last point t${point}` : ''}`);
     }
-    if (record.window) lines.push(`${INDENT}window: ${record.window.since
-      ? `since ${yours ? 'your' : 'the recorder\'s'} previous commit on this branch, ${record.window.since.commit.slice(0, 12)} (${minute(new Date(record.window.since.at).toISOString())})`
-      : `from the start of these sessions (no earlier commit of ${yours ? 'yours' : 'the recorder\'s'} on this branch)`}, up to this commit`);
+    lines.push(`${INDENT}Everything before a last point is this commit's history: start there and read back.`);
     const [id, [at]] = [...used][0];
     lines.push('', `To read a step, open its position in its session, such as ${JSON.stringify({ capture: nameOf(id) ?? short(id), open: at })}.`);
   }
@@ -878,17 +865,23 @@ export function renderRecord(record: CommitRecord, version: number | undefined, 
   } else if (record.guideMissing) lines.push('', `guide · none: ${record.guideMissing}`);
   else if (local && stores && agentWork(record)) {
     lines.push('', `guide · plain, built from the record now, no model · derived, not evidence · not stored; a model guide on request: wisdom guide ${commit.sha.slice(0, 12)} --model`);
-    for (const line of plainGuide(record, lookup!).replace(/\s+$/, '').split(/\r?\n/)) lines.push(line ? INDENT + line : '');
+    for (const line of plainGuide(record).replace(/\s+$/, '').split(/\r?\n/)) lines.push(line ? INDENT + line : '');
   }
   return lines;
 }
 
 // ---------- open ----------
 
-function open(context: Context, position: string, from?: number): string {
+function open(context: Context, position: string, from?: number, filters?: LoadedFilters): string {
   const match = /^(?:(t|a)(\d+)(?:\/c(\d+))?|(outside))$/.exec(position);
   if (!match) throw new Error(`"${position}" is not a position. Use t3 (a turn), t3/c2 (a tool call), a1 (a subagent), a1/c2, or outside.`);
-  const next = { capture: context.copy?.as ?? context.manifest.captureId, open: position, at: context.version };
+  const next: LedgerRequest = { capture: context.copy?.as ?? context.manifest.captureId, open: position, at: context.version,
+    ...(filters?.asked.length ? { filter: filters.asked } : {}) };
+  // Filters run only when asked for or switched on; with none, nothing below changes (policy 11.10).
+  const filtering = !!filters && (filters.filters.length > 0 || filters.notes.length > 0);
+  const filtered = (view: { captureId: string; request: AssembledTurn['request']; items: TurnItem[]; tokens: AssembledTurn['tokens'] }) =>
+    filtering ? filterTurn(view, filters!) : { items: view.items, labels: new Map<string, string[]>() };
+  const filterLines = filtering ? [...(filters!.filters.length ? [`filters  ${filters!.filters.map(f => f.name).join(', ')} · open ${position} --raw for every item whole`] : []), ...filters!.notes] : [];
   if (match[4]) return respond(renderOutside(context), from, next);
   const s = shape(context);
   const index = Number(match[2]) - 1;
@@ -898,17 +891,19 @@ function open(context: Context, position: string, from?: number): string {
     if (!turn) throw new Error(`t${index + 1} does not exist: this session has ${s.turns.length ? `t1–t${s.turns.length}` : 'no turns'} at version ${context.version}.`);
     const view = conversation(context.captures, { captureId: context.manifest.captureId, requestId: turn.id, readVersion: context.version });
     const header = `t${index + 1} · session ${short(context.manifest.captureId)} · version ${context.version} · ${number(view.tokens.total)} tokens`;
-    const lines = [header];
+    const lines = [header, ...filterLines];
+    const { items, labels } = filtered(view);
     // A single call is opened to read its bodies; the turn's input is one glance away.
     if (call === undefined) { block(lines, '', inLabel(turn), inputText(context, turn)); lines.push(''); }
-    const body = renderItems(context, s, view.items, `t${index + 1}`, call);
+    const body = renderItems(context, s, items, `t${index + 1}`, call, labels);
     if (!body.length) body.push('Nothing else is recorded in this turn yet: no thinking, replies, tool calls or changes.');
     return respond(lines.concat(body, issueLines(view.issues)), from, next);
   }
   const agent = s.agents[index];
   if (!agent) throw new Error(`a${index + 1} does not exist: this session has ${s.agents.length ? `a1–a${s.agents.length}` : 'no subagents'} at version ${context.version}.`);
   const turnId = s.agentTurn.get(agent);
-  const subagent = turnId ? findSubagent(conversation(context.captures, { captureId: context.manifest.captureId, requestId: turnId, readVersion: context.version }).items, agent) : undefined;
+  const turnView = turnId ? filtered(conversation(context.captures, { captureId: context.manifest.captureId, requestId: turnId, readVersion: context.version })) : undefined;
+  const subagent = turnView ? findSubagent(turnView.items, agent) : undefined;
   const turnNo = s.turns.findIndex(t => t.id === turnId) + 1;
   if (!subagent) {
     // Not placed under a turn: its records are still listed, in order, so nothing is hidden.
@@ -919,12 +914,28 @@ function open(context: Context, position: string, from?: number): string {
     }
     return respond(lines, from, next);
   }
-  const lines = [`a${index + 1} · subagent${subagent.agentType ? ` (${subagent.agentType})` : ''} in t${turnNo} · session ${short(context.manifest.captureId)} · version ${context.version}`];
+  const lines = [`a${index + 1} · subagent${subagent.agentType ? ` (${subagent.agentType})` : ''} in t${turnNo} · session ${short(context.manifest.captureId)} · version ${context.version}`, ...filterLines];
   block(lines, '', 'task', subagent.task?.text);
   lines.push('');
-  const body = renderItems(context, s, subagent.items, `a${index + 1}`, call);
+  const body = renderItems(context, s, subagent.items, `a${index + 1}`, call, turnView!.labels);
   if (call === undefined && subagent.report) { body.push(''); block(body, '', 'report', subagent.report.text); }
   return respond(lines.concat(body), from, next);
+}
+
+/** The turn with the filters' bodies in place, and their labels by item id. */
+function filterTurn(view: AssembledTurn, loaded: LoadedFilters): { items: TurnItem[]; labels: Map<string, string[]> } {
+  const items = sessionItems(view);
+  const { bodies, labels } = applyFilters(items, sessionLinks(items, view.captureId), loaded.filters);
+  const put = (list: TurnItem[]): TurnItem[] => list.map((item): TurnItem => {
+    const b = bodies.get(item.id);
+    if (item.kind === 'text' || item.kind === 'thinking') return b?.text ? { ...item, text: b.text } : item;
+    if (item.kind === 'change') return b?.patch ? { ...item, patch: b.patch } : item;
+    if (item.kind === 'subagent') return { ...item, subagent: { ...item.subagent, items: put(item.subagent.items) } };
+    return { ...item, ...(b?.input ? { input: b.input } : {}), ...(b?.output ? { output: b.output } : {}),
+      changes: item.changes.map(change => bodies.get(change.id)?.patch ? { ...change, patch: bodies.get(change.id)!.patch } : change),
+      ...(item.subagent ? { subagent: { ...item.subagent, items: put(item.subagent.items) } } : {}) };
+  });
+  return { items: bodies.size ? put(view.items) : view.items, labels };
 }
 
 function findSubagent(items: TurnItem[], agent: string): Subagent | undefined {
@@ -943,7 +954,7 @@ function issueLines(issues: { id: string; reason: string }[]): string[] {
 }
 
 /** Items in recorded order, calls numbered within their scope, all patches together at the end. */
-function renderItems(context: Context, s: Shape, items: TurnItem[], scope: string, only?: number): string[] {
+function renderItems(context: Context, s: Shape, items: TurnItem[], scope: string, only?: number, labels = new Map<string, string[]>()): string[] {
   const harness = adapter(context.manifest.harness);
   const recording = context.manifest.status === 'recording';
   const lines: string[] = [];
@@ -953,12 +964,17 @@ function renderItems(context: Context, s: Shape, items: TurnItem[], scope: strin
     throw new Error(`${scope}/c${only} does not exist: ${scope} has ${tools.length ? `c1–c${tools.length}` : 'no tool calls'}.`);
   }
   const patchRef = (change: Change, owner?: string) => { patches.push({ change, owner }); return `p${patches.length}`; };
+  // A filter's line under what it changed: what it left out, and where the whole item is.
+  const labelled = (id: string, indent: string, at: string) => {
+    for (const line of labels.get(id) ?? []) lines.push(`${indent}${line}${line.startsWith('filtered by ') ? ` · open ${at} --raw for all` : ''}`);
+  };
   for (const item of items) {
     if (only !== undefined && !(item.kind === 'tool' && tools.indexOf(item) === only - 1)) continue;
-    if (item.kind === 'text') block(lines, '', item.source === 'hook' ? 'reply (from hook)' : 'reply', item.text.text);
+    if (item.kind === 'text') { block(lines, '', item.source === 'hook' ? 'reply (from hook)' : 'reply', item.text.text); labelled(item.id, '', scope); }
     else if (item.kind === 'thinking') {
       if (item.redacted || !item.text.text) lines.push(`thinking  redacted${item.durationMs ? ` · ${ms(item.durationMs)}` : ''} (it happened; its text was not recorded)`);
       else block(lines, '', `thinking${item.durationMs ? ` · ${ms(item.durationMs)}` : ''}`, item.text.text);
+      labelled(item.id, '', scope);
     } else if (item.kind === 'change') {
       lines.push(`change    ${place(item)} · ${patchRef(item)} · not made by a recorded tool call`);
     } else if (item.kind === 'subagent') {
@@ -977,6 +993,7 @@ function renderItems(context: Context, s: Shape, items: TurnItem[], scope: strin
       lines.push([`c${c}  ${item.name}${target ? ` ${target}` : ''}`, status, ms(item.durationMs),
         item.resultBasis ? 'result from transcript' : '', item.native && !step ? 'seen only in transcript' : '',
         refs.length ? `→ ${refs.join(', ')}` : '', child ? `→ a${child} (open a${child})` : ''].filter(Boolean).join(' · '));
+      labelled(item.id, INDENT, `${scope}/c${c}`);
       // The change is the evidence: an edit's input and output repeat it, so they are shown once, as its patch.
       if (view === 'patch' && refs.length && item.status !== 'error') {
         lines.push(`${INDENT}input and output repeat ${refs.join(', ')} · open ${scope}/c${c} to read them`);
@@ -994,6 +1011,7 @@ function renderItems(context: Context, s: Shape, items: TurnItem[], scope: strin
     const stat = diffStat(change.patch?.text);
     const basis = change.attribution === 'observed-during-tool' && owner ? `observed during ${owner}` : change.attribution ?? 'attribution unknown';
     lines.push([`p${i + 1}  ${place(change)}`, change.operation, stat, basis].filter(Boolean).join(' · '));
+    labelled(change.id, INDENT, owner ? `${scope}/${owner}` : scope);
     if (change.patch) for (const line of change.patch.text.replace(/\n$/, '').split(/\r?\n/)) {
       if (!/^Index: /.test(line) && !/^=+$/.test(line)) lines.push(INDENT + line);
     } else lines.push(`${INDENT}patch not recorded${change.patchUnavailable ? `: ${change.patchUnavailable}` : ''}`);

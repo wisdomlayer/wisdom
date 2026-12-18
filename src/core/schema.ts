@@ -14,6 +14,8 @@ export const ledgerSchema = z.object({
   since: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'use a date such as 2026-11-30').optional().describe('With search or file: only turns from this day on (YYYY-MM-DD, from local midnight).'),
   from: z.number().int().min(1).optional().describe('Continue a limited response from this line, as its last line says.'),
   at: z.number().int().nonnegative().optional().describe('Read version to pin. Every response states its version; pass it back to read the same snapshot.'),
+  filter: z.array(z.string().min(1).max(60)).min(1).max(8).optional().describe('With open: read filters to run, such as ["test-failures"] (a test run\'s output without its passing lines). Each item a filter changes says what it left out.'),
+  raw: z.literal(true).optional().describe('With open: every item whole, with no filter, even one the team switched on.'),
 }).strict();
 export type LedgerRequest = z.infer<typeof ledgerSchema>;
 
