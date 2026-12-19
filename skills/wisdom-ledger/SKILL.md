@@ -132,6 +132,15 @@ questions, next), or `No answer: …`. The work goes on there when the user runs
 user what it printed. From Codex or Pi, add `--source <your session ID>`. Into a session that is
 still open, it starts nothing.
 
+## Deleting sessions
+
+Only when the user asks you to delete recorded sessions: `wisdom delete <session>...`, or
+`--empty`, `--before YYYY-MM-DD`, `--pushed` (team mode) or `--all`. Run it with `--preview` first
+and show the user the list. Then run it with `--yes`: it deletes only when the user's `wisdom.yaml`
+says `agents: trusted`. Otherwise it deletes nothing and prints the command for the user to run at a
+terminal: pass that on. `wisdom team delete <session>` and `wisdom team prune` (they remove pushed sessions
+for the whole team) work the same way. Never change `wisdom.yaml`, or remove `.wisdom/` files yourself, to get round it.
+
 ## Limits
 
 A subagent with calls but no `report` may have failed or been cut off: its report, transcript

@@ -121,6 +121,15 @@ body { zoom: var(--ui-scale); }
 .chip:first-child { padding-left: 10px; }
 .chip:hover { background: var(--surface-2); }
 .chip.on { background: var(--surface); border-color: var(--line-strong); color: var(--ink); }
+/* Select: at the end of the filter row; ticking sessions to delete several at once. */
+.chip.select { margin-left: auto; padding: 0 10px; }
+.pick-bar { flex-basis: 100%; display: flex; align-items: center; gap: 10px; font-size: 12px; }
+.pick-bar label { display: inline-flex; align-items: center; gap: 6px; }
+.pick-bar .danger { margin-left: auto; height: 24px; padding: 0 10px; font-size: 12px; }
+.session .pick { margin: 0; flex: none; pointer-events: none; }
+.session.ticked { background: var(--surface); box-shadow: 0 0 0 1px var(--line); }
+.session:disabled { opacity: 0.55; cursor: not-allowed; }
+.session:disabled:hover { background: transparent; }
 
 /* Faces: Wisdom's avatars, kept small: the wordmark's face and subagents. */
 .face { --tone: var(--tone-blue); background: var(--tone); isolation: isolate; border: 1px solid var(--tone-edge); border-radius: 50%; flex-shrink: 0;

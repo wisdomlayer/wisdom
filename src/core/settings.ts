@@ -58,6 +58,9 @@ const schema = z.object({
     longSessionTokens: z.number().int().min(10_000).optional(),
     extra: z.string().max(2000).optional(),
   }).strict().optional(),
+  // Who may confirm a delete (policy 3.7). Wisdom cannot tell a person from an agent, so it is
+  // the person's choice here, never a guess per call.
+  agents: z.enum(['manual', 'trusted']).optional(),
 }).strict();
 
 export type Settings = z.infer<typeof schema>;
@@ -91,6 +94,10 @@ export function settingsOrDefaults(project: string, quiet = false): Settings {
 
 type HarnessKey = 'claude-code' | 'codex' | 'pi';
 const key = (harness: HarnessKey) => harness === 'claude-code' ? 'claude' : harness;
+
+/** Whether `--yes` may confirm a delete (wisdom delete, disconnect --delete): only with
+ * `agents: trusted`. In manual mode, the default, only an answer typed at a terminal does. */
+export const agentsTrusted = (settings: Settings) => settings.agents === 'trusted';
 
 /** Whether `connect` records this harness (all, unless turned off). */
 export const harnessOn = (settings: Settings, harness: HarnessKey) => settings.harnesses?.[key(harness)] !== false;
@@ -134,6 +141,9 @@ version: 1
 # handoff:
 #   longSessionTokens: 150000   # past this, handoff suggests a fresh session (the old one is full)
 #   extra: ""           # your own instruction for every handoff, e.g. "Run the tests first."
+
+# agents: manual        # who may delete recordings: manual, only you, answering at a terminal;
+#                       #   trusted, also your agents, confirming with --yes once the list is shown
 
 # prices: {}            # your Codex prices per million tokens, e.g. { gpt-5.6-sol: { input: 4, cached: 0.4, output: 20 } }
 ${shown}`;

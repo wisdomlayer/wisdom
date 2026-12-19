@@ -14,8 +14,10 @@ import { usePrices } from './read/prices.js';
 import { guidePrompt, guideSettings } from './team/writer.js';
 import type { CommitRecord } from './team/commits.js';
 import type { SessionStore } from './storage/store.js';
-import { DEFAULT_MODEL, harnessOn, harnessPath, SETTINGS_FILE, settingsOrDefaults, shownAs, writeSettings, type Settings } from './core/settings.js';
+import { agentsTrusted, DEFAULT_MODEL, harnessOn, harnessPath, SETTINGS_FILE, settingsOrDefaults, shownAs, writeSettings, type Settings } from './core/settings.js';
 import { planClone } from './sessions/clone.js';
+import { confirmDeletion, deleteCommand, type DeleteAsk } from './sessions/delete.js';
+import type { TeamSession } from './team/team.js';
 import { chooseRedactions, defaultSharePath, draftShare, findSecrets, formatFindings, homePlaces, writeShare } from './share/share.js';
 import { redactSecrets } from './share/secrets.js';
 import { prCheck } from './team/team.js';
@@ -51,6 +53,7 @@ Set up
   wisdom disconnect               Stop recording here, taking out what connect added (in a team
                                   repo, Wisdom's git hooks too); recordings are kept
                                   --delete: then delete this project's recordings, after a yes
+                                  (--yes: confirmed already; only with agents: trusted)
   wisdom uninstall                Undo Wisdom in every project on this machine: stop, disconnect,
                                   and, after a yes, delete recordings. Run it before removing
                                   Wisdom itself; it prints that last step
@@ -95,6 +98,18 @@ Read a session
                                   record and the sessions behind it, live
   wisdom view commits --team      The team's Commits, as wisdom commits deploy set it up
 
+Delete sessions (from this machine; the project stays connected)
+  wisdom delete <session>...      Delete these sessions, after listing what goes and a yes
+  wisdom delete --all | --empty | --before YYYY-MM-DD | --pushed
+                                  Choose them instead: every session, those with no turn, those
+                                  last active before that day, those the team's store holds whole
+                                  (team mode; --remote NAME). Together, they narrow each other.
+                                  Sessions still recording are left out
+                                  --preview: list only. --agent-copy: also your agent's own copy
+                                  (its resume goes too). --yes: confirmed already; only with
+                                  agents: trusted in wisdom.yaml (manual, the default: a person
+                                  answers at a terminal)
+
 Share a session
   wisdom share <session>...       A file for a teammate who has Wisdom, after a check for secrets
   wisdom import <file>            Read a teammate's shared file here, read-only
@@ -117,6 +132,8 @@ Team mode (a repository with wisdom-team.yaml; wisdom connect starts it)
   wisdom team fetch               Bring teammates' sessions
   wisdom team delete <session>    Remove a pushed session for everyone
   wisdom team prune               Remove pushed sessions older than the policy keeps them
+                                  Both list what goes, then ask; --preview: list only; --yes:
+                                  confirmed already, only with agents: trusted in wisdom.yaml
                                   --remote NAME (team): another git remote than the policy's
   wisdom guide <commit>           Write that commit's guide now, before its push: plain, from the
                                   record, or by a model (--model). --ignore "<session>: <reason>"
@@ -167,6 +184,7 @@ async function main(): Promise<void> {
       'claude-bin': { type: 'string' }, 'no-dashboard': { type: 'boolean' }, 'commit-map': { type: 'string' }, out: { type: 'string' }, redact: { type: 'boolean' }, 'keep-secrets': { type: 'boolean' }, json: { type: 'boolean' }, 'codex-bin': { type: 'string' }, 'trust-all-hooks': { type: 'boolean' }, source: { type: 'string' },
       public: { type: 'boolean' }, main: { type: 'string' }, model: { type: 'boolean' }, ignore: { type: 'string', multiple: true }, local: { type: 'boolean' }, team: { type: 'boolean' }, delete: { type: 'boolean' }, remove: { type: 'string' },
       filter: { type: 'string', multiple: true }, raw: { type: 'boolean' },
+      all: { type: 'boolean' }, empty: { type: 'boolean' }, before: { type: 'string' }, pushed: { type: 'boolean' }, preview: { type: 'boolean' }, yes: { type: 'boolean' }, 'agent-copy': { type: 'boolean' },
       // Read only to say they are gone.
       'separate-login': { type: 'boolean' }, emit: { type: 'boolean' },
     } });
@@ -184,16 +202,17 @@ async function main(): Promise<void> {
   // Started by `wisdom ask`, in a process of its own: runs one background harness.
   if (command === 'handoff-run') { if (first) await runBackgroundHarness(first); return; }
   const options: Record<string, string[]> = {
-    connect: ['cwd', 'port', 'pi-entry', 'claude-bin', 'codex-bin'], disconnect: ['cwd', 'delete'], uninstall: ['cwd'],
+    connect: ['cwd', 'port', 'pi-entry', 'claude-bin', 'codex-bin'], disconnect: ['cwd', 'delete', 'yes'], uninstall: ['cwd'],
     daemon: ['cwd', 'port', 'no-dashboard'], view: ['cwd', 'port', 'local', 'team'], commits: ['cwd', 'public', 'main', 'out', 'remote'], doctor: ['cwd', 'json'], mcp: ['cwd', 'port'],
     handoff: ['cwd', 'port', 'source', 'pi-entry', 'claude-bin', 'codex-bin', 'trust-all-hooks'],
     ask: ['cwd', 'port', 'source', 'claude-bin', 'codex-bin', 'trust-all-hooks'],
+    delete: ['cwd', 'port', 'all', 'empty', 'before', 'pushed', 'preview', 'yes', 'agent-copy', 'remote'],
     share: ['cwd', 'port', 'out', 'redact', 'keep-secrets'], import: ['cwd', 'port', 'remove'], export: ['cwd', 'port', 'out', 'redact', 'keep-secrets'],
     clone: ['cwd', 'port', 'pi-entry', 'claude-bin', 'codex-bin', 'trust-all-hooks'],
     glance: ['cwd', 'commit', 'search', 'file', 'since', 'from', 'at'], open: ['cwd', 'capture', 'from', 'at', 'filter', 'raw'],
     // check: `wisdom team check`'s earlier name, still run by the CI workflow of teams whose
     // file pins an earlier Wisdom (the reusable workflow calls one name for every version). Not in help.
-    guide: ['cwd', 'model', 'ignore'], check: ['cwd', 'range', 'remote'], team: ['cwd', 'remote', 'range', 'commit-map'],
+    guide: ['cwd', 'model', 'ignore'], check: ['cwd', 'range', 'remote'], team: ['cwd', 'remote', 'range', 'commit-map', 'preview', 'yes'],
   };
   // Renamed in 0.7.0 (policy 5.34): each says the new name, with no alias.
   if (command === 'usage' || command === 'dashboard') throw new Error(`wisdom ${command} is now: wisdom view usage (wisdom view prints every page's address).`);
@@ -213,7 +232,7 @@ async function main(): Promise<void> {
   for (const key of Object.keys(values)) if (key !== 'data' && !allowed.includes(key)) throw new Error(`--${key} is not valid for ${command}`);
   if (separator >= 0 && command !== 'handoff' && command !== 'ask') throw new Error('Arguments after -- are only supported by handoff and ask');
   // A handoff's words may follow its target without `--`: PowerShell drops a `--` it is given.
-  if (!['share', 'handoff', 'ask'].includes(command) && positionals.length >(['guide', 'team'].includes(command) ? 3 : ['daemon', 'import', 'export', 'clone', 'glance', 'open', 'commits', 'view'].includes(command) ? 2 : 1)) throw new Error('Unexpected positional arguments');
+  if (!['share', 'handoff', 'ask', 'delete'].includes(command) && positionals.length >(['guide', 'team'].includes(command) ? 3 : ['daemon', 'import', 'export', 'clone', 'glance', 'open', 'commits', 'view'].includes(command) ? 2 : 1)) throw new Error('Unexpected positional arguments');
 
   const port = values.port === undefined ? undefined : Number(values.port);
   if (port !== undefined && (!Number.isInteger(port) || port < 0 || port > 65535)) throw new Error('--port needs a number from 0 to 65535.');
@@ -296,10 +315,24 @@ async function main(): Promise<void> {
   // list existed joins it here (policy 5.36). Not by doctor, which changes nothing.
   if (command !== 'doctor') rememberProject(path.dirname(dataDir));
   if (command === 'disconnect') {
+    if (values.yes && !values.delete) throw new Error('--yes goes with --delete.');
+    // Who may confirm is settled before anything changes, so a refused delete leaves the project
+    // as it was, still connected (policy 3.7).
+    const io = setupIO();
+    if (values.delete) {
+      const trusted = agentsTrusted(settingsOrDefaults(path.dirname(dataDir), true));
+      if (values.yes && !trusted) { console.log('Nothing changed: --yes counts only with agents: trusted in wisdom.yaml. In manual mode, the default, a person runs wisdom disconnect --delete at a terminal.'); process.exitCode = 1; return; }
+      if (!values.yes && io.ask === unattended) {
+        console.log('Nothing changed: deleting the recordings needs a yes from a person at a terminal. Run wisdom disconnect --delete there (wisdom disconnect alone keeps them).');
+        console.log('(For agents to confirm with --yes instead, a person sets agents: trusted in wisdom.yaml.)');
+        process.exitCode = 1; return;
+      }
+    }
     // Wisdom's git hooks go too: in a team repo they send sessions with each push.
     for (const line of disconnectProject(dataDir)) console.log(line);
     if (!values.delete) return;
-    const yes = await setupIO().ask.yes('Delete this project\'s recordings too? Its .wisdom/ folder and wisdom.yaml go for good, and with them any session you have not pushed to a team. Your agents\' own session files stay.', false);
+    const yes = values.yes || await io.ask.yes('Delete this project\'s recordings too? Its .wisdom/ folder and wisdom.yaml go for good, and with them any session you have not pushed to a team. Your agents\' own session files stay.', false);
+    if (values.yes) console.log('Confirmed with --yes, as agents: trusted in wisdom.yaml allows.');
     if (yes === undefined) { console.log('Recordings kept: deleting them needs a yes from a person at a terminal. Run wisdom disconnect --delete there.'); process.exitCode = 1; return; }
     if (!yes) { console.log('Recordings kept.'); return; }
     await stopService(dataDir);
@@ -361,6 +394,14 @@ async function main(): Promise<void> {
     return;
   }
   if (command === 'handoff' || command === 'ask') { process.exitCode = await handoff(first, values, [...positionals.slice(2), ...harnessArgs].join(' '), dataDir, port, command === 'ask'); return; }
+  if (command === 'delete') {
+    const ask: DeleteAsk = { names: positionals.slice(1), all: values.all, empty: values.empty, before: values.before, pushed: values.pushed,
+      preview: values.preview, yes: values.yes, agentCopy: values['agent-copy'], remote: values.remote };
+    if (ask.remote && !ask.pushed) throw new Error('--remote goes with --pushed.');
+    if (ask.preview && ask.yes) throw new Error('--preview deletes nothing, so it takes no --yes.');
+    process.exitCode = await deleteCommand(await ensureDaemon(dataDir, port), ask, agentsTrusted(settingsOrDefaults(path.dirname(dataDir))), setupIO());
+    return;
+  }
   if (command === 'share') { process.exitCode = await share(positionals.slice(1), values, dataDir, port); return; }
   if (command === 'import') { await importShare(first, dataDir, port, values.remove); return; }
   if (command === 'export') { process.exitCode = await exportMarkdown(first, values, dataDir, port); return; }
@@ -906,7 +947,7 @@ async function trustTeamCommands(project: string, dataDir: string): Promise<numb
 
 /** guide, check and team. Settings change files here; sharing asks the daemon, which holds
  * the recordings and teammates' copies. */
-async function teamCommand(command: string, args: string[], values: { remote?: string; model?: boolean; ignore?: string[] }, dataDir: string): Promise<number> {
+async function teamCommand(command: string, args: string[], values: { remote?: string; model?: boolean; ignore?: string[]; preview?: boolean; yes?: boolean }, dataDir: string): Promise<number> {
   const project = path.dirname(dataDir);
   const [action, session] = args;
   if (command === 'guide') {
@@ -968,17 +1009,34 @@ async function teamCommand(command: string, args: string[], values: { remote?: s
     if (result.notRemoved) console.log(`${result.notRemoved} removed teammate cop${result.notRemoved === 1 ? 'y is' : 'ies are'} still on disk (a file was in use). Wisdom deletes ${result.notRemoved === 1 ? 'it' : 'them'} at the next team fetch or when it starts.`);
     return 0;
   }
-  if (action === 'delete') {
-    if (!session) throw new Error('Use: wisdom team delete <session>');
-    const result = await call(connection, '/team', { action: 'delete', session, remote: values.remote });
-    console.log(`Deleted ${result.key} from the team remote and added it to the deletion list, so no clone pushes it back. Your own recording here is kept.`);
+  // Both remove sessions from the team's store for everyone: listed first, then confirmed as any
+  // delete is (policy 3.7), so in manual mode an agent cannot run them.
+  if (action === 'delete' || action === 'prune') {
+    if (action === 'delete' && !session) throw new Error('Use: wisdom team delete <session> [--preview] [--yes]');
+    if (action === 'prune' && session) throw new Error('Use: wisdom team prune [--preview] [--yes]');
+    if (values.preview && values.yes) throw new Error('--preview deletes nothing, so it takes no --yes.');
+    const io = setupIO();
+    const remote = values.remote ? ` --remote ${values.remote}` : '';
+    const listed: TeamSession[] = action === 'delete'
+      ? [(await call(connection, '/team', { action: 'delete', session, remote: values.remote, preview: true })).session]
+      : (await call(connection, '/team', { action: 'prune', remote: values.remote, preview: true })).sessions;
+    if (!listed.length) { console.log('Nothing is older than the policy keeps.'); return 0; }
+    for (const s of listed) console.log(`  ${s.key}  ${[s.mine ? 'yours' : 'a teammate\'s', s.harness, s.startedAt && `started ${s.startedAt.slice(0, 10)}`, s.pushedAt && `pushed ${s.pushedAt.slice(0, 10)}`].filter(Boolean).join(', ')}`);
+    const what = action === 'delete' ? 'this session' : `these ${listed.length === 1 ? 'session' : `${listed.length} sessions`}, older than the policy keeps`;
+    console.log(`${action === 'delete' ? 'This session' : `${listed.length} pushed session${listed.length === 1 ? '' : 's'}`} ${values.preview ? 'would go' : 'to remove'} from the team's store for everyone, and onto the deletion list so no clone pushes ${listed.length === 1 ? 'it' : 'them'} back. Teammates' copies go at their next wisdom team fetch. Recordings on machines stay.`);
+    if (values.preview) return 0;
+    const answer = await confirmDeletion(io, { trusted: agentsTrusted(settingsOrDefaults(project, true)), yes: values.yes,
+      command: `wisdom team ${action}${action === 'delete' ? ` ${session}` : ''}${remote}`, question: `Remove ${what} for the whole team? It cannot be undone.` });
+    if (answer !== 'yes') return answer === 'refused' ? 1 : 0;
+    if (action === 'delete') {
+      const result = await call(connection, '/team', { action: 'delete', session: listed[0].key, remote: values.remote });
+      console.log(`Deleted ${result.key} from the team remote and added it to the deletion list, so no clone pushes it back. Your own recording here is kept.`);
+    } else {
+      const result = await call(connection, '/team', { action: 'prune', remote: values.remote, sessions: listed.map(s => s.key) });
+      console.log(result.removed.length ? `Removed ${result.removed.length} pushed session${result.removed.length === 1 ? '' : 's'} older than the policy keeps them.` : 'Nothing removed: none of them is older than the policy keeps any more.');
+      if (!result.removed.length) return 0;
+    }
     await afterRemoval(project, values.remote);
-    return 0;
-  }
-  if (action === 'prune') {
-    const result = await call(connection, '/team', { action: 'prune', remote: values.remote });
-    console.log(result.removed.length ? `Removed ${result.removed.length} pushed sessions older than the policy keeps them.` : 'Nothing is older than the policy keeps.');
-    if (result.removed.length) await afterRemoval(project, values.remote);
     return 0;
   }
   throw new Error('Use: wisdom team trust|sync on|off|push|fetch|delete <session>|prune|check|relink');

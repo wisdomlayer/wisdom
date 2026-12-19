@@ -114,11 +114,28 @@ test('CLI: commands add their project to the list (doctor does not); uninstall f
     assert.equal(hookState(b.data, 'claude-code', 'project'), 'none');
     assert.ok(fs.existsSync(b.data), 'kept: no one was there to say yes');
 
+    // Refused before anything changes: the project stays connected, its recordings kept (policy 3.7).
+    connect(a.data, ['claude-code']);
     const refused = run(a.dir, 'disconnect', '--delete');
     assert.equal(refused.status, 1);
-    assert.match(refused.stdout, /^Wisdom is disconnected from /);
-    assert.match(refused.stdout, /Recordings kept: deleting them needs a yes from a person at a terminal\. Run wisdom disconnect --delete there\./);
+    assert.match(refused.stdout, /^Nothing changed: deleting the recordings needs a yes from a person at a terminal\. Run wisdom disconnect --delete there/);
+    assert.doesNotMatch(refused.stdout, /disconnected from/);
+    assert.equal(hookState(a.data, 'claude-code', 'project'), 'current', 'still connected');
     assert.ok(fs.existsSync(a.data));
+    // --yes in manual mode, the default: refused the same way.
+    const manual = run(a.dir, 'disconnect', '--delete', '--yes');
+    assert.equal(manual.status, 1);
+    assert.match(manual.stdout, /^Nothing changed: --yes counts only with agents: trusted in wisdom\.yaml/);
+    assert.equal(hookState(a.data, 'claude-code', 'project'), 'current', 'still connected');
+    // With agents: trusted, --yes confirms: disconnected and deleted.
+    fs.writeFileSync(path.join(a.dir, 'wisdom.yaml'), 'version: 1\nagents: trusted\n');
+    const trusted = run(a.dir, 'disconnect', '--delete', '--yes');
+    assert.equal(trusted.status, 0, trusted.stdout + trusted.stderr);
+    assert.match(trusted.stdout, /Wisdom is disconnected from /);
+    assert.match(trusted.stdout, /Confirmed with --yes, as agents: trusted in wisdom\.yaml allows\./);
+    assert.match(trusted.stdout, /Recordings deleted:/);
+    assert.equal(fs.existsSync(a.data), false);
+    assert.equal(fs.existsSync(path.join(a.dir, 'wisdom.yaml')), false);
     assert.match(run(a.dir, '--help').stdout, /wisdom uninstall {16}Undo Wisdom in every project/);
   } finally { m.done(); }
 });

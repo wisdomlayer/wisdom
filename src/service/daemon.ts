@@ -14,7 +14,7 @@ import { writeJson } from '../storage/ledger.js';
 import { startDashboard } from './dashboard.js';
 import { startCommits } from './commits.js';
 import { CommitWatcher } from '../team/watch.js';
-import { deleteTeamSession, fetchTeam, prune, push } from '../team/team.js';
+import { deleteTeamSession, fetchTeam, prune, pruneList, push, pushedSessions } from '../team/team.js';
 
 /** Bumped when the daemon's contract changes (capture opening or reading). A daemon
  * started from an older build keeps running old code in memory, so clients check this.
@@ -176,12 +176,22 @@ export async function startDaemon(dataDir: string, port = 7434, options: { dashb
         send(200, { captureId, harness, workspaceRoot, source }); return;
       }
       if (url.pathname === '/team') {
-        const { action, remote, session } = (input ?? {}) as { action?: string; remote?: string; session?: string };
+        const { action, remote, session, sessions, preview } = (input ?? {}) as { action?: string; remote?: string; session?: string; sessions?: unknown; preview?: boolean };
+        // Reads only: what the team's store holds of these sessions (wisdom delete --pushed).
+        if (action === 'pushed') {
+          if (!Array.isArray(sessions) || !sessions.every(id => typeof id === 'string')) throw new Error('pushed needs sessions: a list of session IDs.');
+          send(200, await pushedSessions(captures, dataDir, sessions, remote)); return;
+        }
         watcher.poll(true);
         if (action === 'push') { send(200, await push(captures, dataDir, remote)); return; }
         if (action === 'fetch') { const result = await fetchTeam(captures, library, dataDir, remote); forgetSearched(); send(200, result); return; }
-        if (action === 'delete' && session) { send(200, { key: await deleteTeamSession(captures, dataDir, session, remote) }); return; }
-        if (action === 'prune') { send(200, { removed: await prune(captures, remote) }); return; }
+        // preview: what would go, nothing removed. A prune removes only the `sessions` it was shown.
+        if (action === 'delete' && session) { const found = await deleteTeamSession(captures, dataDir, session, remote, preview === true); send(200, { key: found.key, session: found }); return; }
+        if (action === 'prune' && preview === true) { send(200, { sessions: await pruneList(captures, dataDir, remote) }); return; }
+        if (action === 'prune') {
+          if (!Array.isArray(sessions) || !sessions.every(key => typeof key === 'string')) throw new Error('prune needs sessions: the keys its preview listed.');
+          send(200, { removed: await prune(captures, remote, Date.now(), { only: sessions }) }); return;
+        }
         throw new Error('Use action push, fetch, delete (with session) or prune.');
       }
       if (url.pathname === '/delete') { const result = deleteSessions(captures, input); forgetSearched(); send(200, result); return; }
