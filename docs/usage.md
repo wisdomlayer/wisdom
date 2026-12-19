@@ -336,7 +336,7 @@ A recording capture becomes interrupted when the daemon restarts. It does not si
 | `recording.maxFileMB` | `1` | A file bigger than this, 1 to 16, has its change recorded as a gap, without its contents. |
 | `recording.ignore` | none | Files or folders, from the project's top, never recorded: as `.wisdomignore` (still read too) takes them, with no `*` or `..`. |
 | `recording.skipFolders` | none | Folder names skipped anywhere, besides the built-in ones ([limitations](limitations.md#files)), such as `target`, `vendor` or `coverage`. A session's manifest keeps what it was recorded with. |
-| `guides.useModel` | `false` | Whether a model writes your commit guides. Off, team mode keeps a plain guide from the record. `wisdom guide model on\|off` writes it, keeping the rest of the file. |
+| `guides.useModel` | `false` | Beta: whether a model writes your commit guides. Off, team mode keeps a plain guide from the record. `wisdom guide model on\|off` writes it, keeping the rest of the file. |
 | `guides.model` | `claude-haiku-5-5` | Local mode: the model your commit guides are written with, through your Claude Code. |
 | `guides.timeoutSeconds` | `150` | Local mode: how long one guide may take to write, 30 to 300. |
 | `guides.turns` | `30` | Local mode: how many steps the Claude Code writer may take reading the sessions, 5 to 60. Fewer is cheaper; too few can leave a guide unwritten. |

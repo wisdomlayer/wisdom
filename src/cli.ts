@@ -119,9 +119,9 @@ Team mode (a repository with wisdom-team.yaml; wisdom connect starts it)
   wisdom team prune               Remove pushed sessions older than the policy keeps them
                                   --remote NAME (team): another git remote than the policy's
   wisdom guide <commit>           Write that commit's guide now, before its push: plain, from the
-                                  record, or by a model (--model). --ignore "<session>: <reason>"
+                                  record, or by a model (--model, beta). --ignore "<session>: <reason>"
                                   leaves a whole session out, and the guide says so (repeatable)
-  wisdom guide model on|off       Whether a model (Haiku 5.5, or guides.model: wisdom-team.yaml's
+  wisdom guide model on|off       Beta: whether a model (Haiku 5.5, or guides.model: wisdom-team.yaml's
                                   in team mode, wisdom.yaml's in local mode) writes the guide after
                                   each commit, instead of the plain one. Off by default, so a
                                   push never waits for a model. Local mode: on installs one
@@ -920,7 +920,7 @@ async function teamCommand(command: string, args: string[], values: { remote?: s
     if (action === 'model') {
       setModel(dataDir, session === 'on');
       if (team) {
-        console.log(session === 'on' ? `A model writes the guides of your commits with agent work, reading their sessions back from where each commit was made (${guideModel(project)} through your Claude Code, unless wisdom-team.yaml names another writer). A push waits for guides still being written. Stop it with: wisdom guide model off`
+        console.log(session === 'on' ? `Beta: a model writes the guides of your commits with agent work, reading their sessions back from where each commit was made (${guideModel(project)} through your Claude Code, unless wisdom-team.yaml names another writer). A push waits for guides still being written. Stop it with: wisdom guide model off`
           : 'No model writes your commit guides: Wisdom writes a plain one from each commit\'s record, naming the sessions behind it and where to start reading back in each. It costs nothing and does not say why. For one commit, before you push it: wisdom guide <commit> --model');
         return 0;
       }
@@ -932,7 +932,7 @@ async function teamCommand(command: string, args: string[], values: { remote?: s
       }
       try {
         const { dir, chained } = installHooks(project, dataDir, LOCAL_HOOKS);
-        console.log(`After each commit with agent work, a model now writes its guide (${guideModel(project)} through your Claude Code), reading its sessions since your previous commit. `
+        console.log(`Beta: after each commit with agent work, a model now writes its guide (${guideModel(project)} through your Claude Code), reading its sessions since your previous commit. `
           + `Wisdom's post-commit hook is in ${dir}${chained.length ? ' (your own post-commit still runs first)' : ''}. `
           + 'Your commit messages are not changed, and nothing is pushed: guides stay in this clone\'s refs/wisdom. Stop it with: wisdom guide model off');
         return 0;

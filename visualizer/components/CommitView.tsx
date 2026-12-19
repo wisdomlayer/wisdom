@@ -159,7 +159,9 @@ function Guide({ commit }: { commit: Commit }) {
   const said = commit.reasons.find(r => r.code === 'guide-problems')?.detail;
   return (
     <>
-      <p className="small muted">Derived, not evidence. {g.problems.length ? <span className="t-bad">Its check found {plural(g.problems.length, 'problem')}{said ? `: ${said}` : '.'}</span> : 'Its citations were checked against this build.'} · {facts}</p>
+      <p className="small muted">{g.writer !== 'Wisdom, no model' && g.writer !== 'Wisdom, no model (wisdom guide off)'
+        && <><span className="label" title="Model-written guides are in beta: read the turns they cite before relying on them">Model guide · beta</span>{' '}</>}
+        Derived, not evidence. {g.problems.length ? <span className="t-bad">Its check found {plural(g.problems.length, 'problem')}{said ? `: ${said}` : '.'}</span> : 'Its citations were checked against this build.'} · {facts}</p>
       {g.problems.length > 0 && <details className="small t-bad" style={{ margin: '0 0 10px' }}><summary>All {plural(g.problems.length, 'problem')}</summary>
         <ul style={{ margin: '4px 0 0' }}>{g.problems.map((p, k) => <li key={k}>{p}</li>)}</ul></details>}
       <div className="guide"><Markdown text={g.text} /></div>
