@@ -215,7 +215,7 @@ The same check for secrets as `wisdom share` runs first, with the same choices: 
 
 ## Deleting a session
 
-Open a session in Usage and press **Delete**. Nothing is deleted until you have read what goes and confirmed:
+Open a session in Usage and press **Delete**. To delete several, press **Select** beside the filters in the session list, tick them (or **All**), and press **Delete…**; a session still recording cannot be ticked. Either way, nothing is deleted until you have read what goes and confirmed:
 
 - **What goes:** the session's record and evidence (`.wisdom/harnesses/<harness>/<id>/`), and its transcript and other per-session files in the project's harness home. The dialog lists them with their size. Deleted rows are overwritten inside `ledger.sqlite`, not just unlinked.
 - **Linked sessions:** a session that continues it, or was cloned from it, keeps its own evidence and now says `continues a deleted session`. If one of them is still recording, the dialog names it: its agent may still read the session you are deleting, and those reads will fail.

@@ -6,6 +6,7 @@ import { Overview } from './Overview';
 import { SessionList } from './SessionList';
 import { WorkTree } from './WorkTree';
 import { HealthStrip } from './HealthStrip';
+import { DeleteDialog } from './DeleteDialog';
 import { DisplayMenu, HarnessBadge, LiveBadge, Wordmark, projectName, shortPath } from './bits';
 
 type Live = { status: 'connecting' | 'live' | 'offline'; readVersion?: number; error?: string };
@@ -80,12 +81,15 @@ export function Dashboard() {
   const [deletions, setDeletions] = useState(0);
   // The session drawer floats over the page; the main view always keeps the full width.
   const [drawer, setDrawer] = useState(false);
+  // Picking sessions in the list to delete several at once; `reviewing`: the delete dialog is open.
+  const [picked, setPicked] = useState<Set<string>>();
+  const [reviewing, setReviewing] = useState<string[]>();
   useEffect(() => {
-    if (!drawer) return;
+    if (!drawer || reviewing) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setDrawer(false); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [drawer]);
+  }, [drawer, reviewing]);
 
   // Refetch summaries only when the ledger revision moves.
   useEffect(() => {
@@ -106,6 +110,16 @@ export function Dashboard() {
   const selected = stats?.sessions.find(s => s.captureId === view.capture) ?? shared.find(s => s.captureId === view.capture);
   const everySession = useMemo(() => [...stats?.sessions ?? [], ...shared], [stats, shared]);
   const titles = useSessionTitles(everySession);
+  // Ticks hold only to the list on screen: another filter or project starts again.
+  useEffect(() => { setPicked(current => current && new Set()); }, [view.harness, workspace]);
+  const pickable = sessions.filter(s => s.status !== 'recording');
+  const ticked = sessions.filter(s => picked?.has(s.captureId)).map(s => s.captureId);
+  const allTicked = pickable.length > 0 && ticked.length === pickable.length;
+  const pick = (id: string) => setPicked(current => {
+    const next = new Set(current);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
 
   // A session page keeps the list beside it, for moving between sessions; on a narrow
   // window (see .docked in globals.css) the list floats and closes once a session is picked.
@@ -148,13 +162,31 @@ export function Dashboard() {
                 <HarnessBadge harness={h.harness} compact /> {h.captures}
               </button>
             ))}
+            {sessions.length > 0 && <button className={picked ? 'chip select on' : 'chip select'} aria-pressed={!!picked}
+              title="Tick sessions to delete several at once" onClick={() => setPicked(picked ? undefined : new Set())}>{picked ? 'Done' : 'Select'}</button>}
+            {picked && (
+              <div className="pick-bar">
+                <label><input type="checkbox" checked={allTicked} disabled={!pickable.length}
+                  onChange={() => setPicked(allTicked ? new Set() : new Set(pickable.map(s => s.captureId)))} /> All</label>
+                <span className="muted">{ticked.length ? `${ticked.length} selected` : 'Tick sessions'}</span>
+                <button className="danger small" disabled={!ticked.length} onClick={() => setReviewing(ticked)}>Delete…</button>
+              </div>
+            )}
           </div>
-          <SessionList sessions={sessions} titles={titles} selected={view.capture} onSelect={capture => { setView({ capture }); if (narrow()) setDrawer(false); }} />
+          <SessionList sessions={sessions} titles={titles} selected={view.capture} picked={picked} onPick={pick}
+            onSelect={capture => { setView({ capture }); if (narrow()) setDrawer(false); }} />
           {shared.length > 0 && <>
             <div className="list-heading">Shared with you · read-only, by share ID</div>
             <SessionList sessions={shared} titles={titles} selected={view.capture} onSelect={capture => { setView({ capture }); if (narrow()) setDrawer(false); }} />
           </>}
         </aside>
+
+        {reviewing && <DeleteDialog sessions={reviewing} titles={titles} onClose={() => setReviewing(undefined)}
+          onDeleted={deleted => {
+            setReviewing(undefined); setPicked(undefined);
+            if (view.capture && deleted.includes(view.capture)) setView({ capture: undefined });
+            setDeletions(n => n + 1);
+          }} />}
 
         <main className="main" ref={main}>
           {selected
