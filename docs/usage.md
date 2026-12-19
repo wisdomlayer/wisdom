@@ -6,7 +6,8 @@
 | --- | --- |
 | `wisdom` | A short welcome: where this project stands (connected agents, recording, team mode) and what to run next. It changes nothing. `wisdom --help` lists every command. |
 | `wisdom connect` | Set Wisdom up in this project (see [setting up](#setting-up)): every installed agent, plain `claude`, `codex` and `pi` started here, records, with your own login: Wisdom's hook and reading skill in the project's own settings, kept out of git. Running it again asks again, with your current choices as the defaults, picks up an agent installed since, and repairs everything. See [how recording works](#how-recording-works). |
-| `wisdom disconnect` | Take out exactly what `connect` added, and in a team repo Wisdom's git hooks too, which no command then puts back until you connect again. Recordings are kept; `--delete` then deletes this project's, after a yes. |
+| `wisdom disconnect` | Take out exactly what `connect` added, and in a team repo Wisdom's git hooks too, which no command then puts back until you connect again. Recordings are kept; `--delete` then deletes this project's, after a yes. A delete that cannot be confirmed changes nothing, so the project stays connected. `--yes` confirms only with [`agents: trusted`](#who-may-delete). |
+| `wisdom delete <session>...` | Delete sessions from this machine, the project staying connected: by name, or chosen with `--all`, `--empty`, `--before <YYYY-MM-DD>` or `--pushed`. What goes is listed first, then confirmed. See [deleting sessions from the terminal](#deleting-sessions-from-the-terminal). |
 | `wisdom uninstall` | Undo Wisdom in every project on this machine: stop its service, disconnect, and after a yes delete recordings. Run it before `npm uninstall -g @wisdomlayer/wisdom`. See [uninstall](installation.md#uninstall). |
 | `wisdom handoff <harness\|session-id> [--source <session-id>]` | Continue the work in a new session of any harness, or an existing session, opened in this terminal; it reads another session first. See [handing work on](#handing-work-on). |
 | `wisdom ask <claude\|codex\|session-id> "…"` | The same in the background, reading only: its reply is printed, with the command that continues that session. See [asking a session](#asking-a-session). |
@@ -225,6 +226,33 @@ Deleting cannot be undone. Wisdom keeps only a hash of the session's ID (`.wisdo
 
 **Shared prompt history.** A harness also keeps files every session shares: Claude Code's `history.jsonl` (what its up arrow recalls), and Codex's `history.jsonl` and `session_index.jsonl`. Deleting a session takes only its own lines out of them and leaves every other byte as it was; in a connected session's own harness folder, only when the harness's copy is ticked. If the harness keeps writing to the file while Wisdom reads it, Wisdom tries three times, then leaves the file as it was and says so. Codex's own databases (`state_*.sqlite`, `thread_history_*.sqlite`) are never edited, since their layout can change with any Codex version, so a Codex session's text can remain there.
 
+## Deleting sessions from the terminal
+
+`wisdom delete` uses the same delete as Usage, for one session, many, or all, and leaves the project connected: recording goes on afterwards. `wisdom disconnect --delete` is still the way to delete everything and stop recording.
+
+```sh
+wisdom delete 1a2b3c4d 5e6f7a8b         # these, by ID or its first 8 characters or more
+wisdom delete --empty                   # sessions with no turn
+wisdom delete --before 2026-11-01       # last active before that day's local midnight
+wisdom delete --pushed                  # team mode: those the team's store holds whole
+wisdom delete --all --preview           # list what would go, delete nothing
+```
+
+- **Selectors narrow each other:** `--empty --before 2026-11-01` is empty sessions from before then. Sessions still recording are left out, and said. Named sessions and selectors do not mix.
+- **`--pushed`** asks the team's store (the git remote, or `--remote NAME`), not what this clone remembers: a session counts only when the store holds its latest version. One recorded on since its push, or never pushed, is left out and counted, so nothing is lost that the team does not have.
+- **Always listed first:** each session with its agent, turns, last activity and size, the linked sessions still recording, and what is refused (a session still recording; a share imported here, which `wisdom import --remove` takes out; a teammate's fetched session, which goes when the team deletes it).
+- **`--agent-copy`** also deletes a connected session's own copy in your agent's folder, as Usage's checkbox does; its resume goes with it.
+- **`--preview`** lists and deletes nothing.
+
+### Who may delete
+
+Wisdom cannot tell whether a person or a coding agent runs a command, so who may confirm a delete is your choice in `wisdom.yaml`, never a guess:
+
+- **`agents: manual`** (the default): only an answer typed at a terminal confirms. An agent, a script or CI is refused before anything changes, and given the command to run at a terminal. `--yes` is refused too.
+- **`agents: trusted`**: `--yes` also confirms, after the same list, so an agent can finish a delete you asked it for. Each such delete says `Confirmed with --yes, as agents: trusted in wisdom.yaml allows.`, so it stays in the agent's recorded session.
+
+This applies to `wisdom delete`, `wisdom disconnect --delete`, and [`wisdom team delete` and `wisdom team prune`](team.md#commands), which remove sessions from the team's store for everyone. `wisdom uninstall`, which covers every project on the machine, always asks a person. The setting guards against a well-meaning agent deleting by mistake; it is not a lock, since an agent with a shell can edit `wisdom.yaml` or remove files itself.
+
 ## Reading a session
 
 ```sh
@@ -347,6 +375,7 @@ everyone, and these four lines here are ignored (`wisdom doctor` says so): see
 [team mode](team.md#the-policy-file). `guides.useModel` stays yours in both modes. Before 0.6.2 it was `guides.on`, which is still read.
 | `handoff.longSessionTokens` | `150000` | A session that has used more tokens than this gets a note: a new session starts lighter. |
 | `handoff.extra` | none | Your own words, added to every handoff prompt as `This project also asks: …`, before its last part. That part always stands: with `wisdom ask`, change nothing, even if asked above. |
+| `agents` | `manual` | Who may confirm a delete: `manual`, only you, at a terminal; `trusted`, also `--yes`, so an agent can. See [who may delete](#who-may-delete). |
 | `share.secrets` | `ask` | What `share` and `export` do with what the check finds when no flag says: `ask`, `redact` or `keep`, said in a line when the file chose. |
 | `prices.<model>` | the built-in table | Codex cost estimates, `{ input, cached, output }` in US dollars per million tokens. Read when the daemon starts. |
 

@@ -5,10 +5,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { parse, stringify } from 'yaml';
+import { fileURLToPath } from 'node:url';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { startDaemon } from '../src/service/daemon.js';
 import { call } from '../src/service/client.js';
 import { prCheck, prune } from '../src/team/team.js';
+import { deleteCommand } from '../src/sessions/delete.js';
 import { commitFiles, oldPolicyNote, policyCommands, readFile, readPolicy, recordRef, refExists, setRef, trustCommands, trusted, writePolicy } from '../src/team/gitrefs.js';
 import { guideCommit, hooksDir, hooksInstalled, installHooks, jobs, LOCAL_HOOKS, parsePushed, removeHooks, runGitHook } from '../src/team/githooks.js';
 import { relink, setSync } from '../src/team/relink.js';
@@ -916,4 +918,91 @@ test('a repository with only the old wisdom-team.json says it is in local mode n
     writePolicy(me.dir);
     assert.equal(oldPolicyNote(me.dir), undefined, 'once wisdom-team.yaml is there, nothing to say');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('wisdom delete --pushed deletes only sessions the team\'s store holds whole: never one held in part or not at all (issue #59)', { skip: !hasGit }, async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'wisdom-pushed-')));
+  const origin = path.join(root, 'origin.git');
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin], { windowsHide: true });
+  const alice = person(root, 'alice', origin, false);
+  fs.writeFileSync(path.join(alice.dir, 'a.ts'), 'one\n');
+  fs.writeFileSync(path.join(alice.dir, 'b.ts'), 'two\n');
+  const { file: policyFile } = writePolicy(alice.dir);
+  alice.git('add', '-A'); alice.git('commit', '-q', '-m', 'start'); alice.git('push', '-q', 'origin', 'main');
+  const daemon = await startDaemon(alice.data, 0);
+  try {
+    installHooks(alice.dir, alice.data);
+    setModel(alice.data, false);
+    const c = daemon.connection;
+    // Two sessions that each change a file of the commit, so its record names both.
+    const edit = async (sessionId: string, file: string, text: string) => {
+      const { captureId } = await openSession(c, { harness: 'pi', sessionId, workspaceRoot: alice.dir, source: null });
+      await observeSession(c, captureId, obs('input', { data: { text: `Change ${file}.` } }));
+      await observeSession(c, captureId, obs('tool_started', { toolCallId: `e-${file}`, toolName: 'edit', data: { input: { path: file } } }));
+      fs.writeFileSync(path.join(alice.dir, file), text);
+      await observeSession(c, captureId, obs('tool_finished', { toolCallId: `e-${file}`, toolName: 'edit', isError: false, data: { content: 'ok' } }));
+      await observeSession(c, captureId, obs('session_ended'));
+      return captureId;
+    };
+    const whole = await edit('whole-session', 'a.ts', 'ONE\n');
+    const partly = await edit('partly-session', 'b.ts', 'TWO\n');
+    const { captureId: local } = await openSession(c, { harness: 'pi', sessionId: 'local-session', workspaceRoot: alice.dir, source: null });
+    await observeSession(c, local, obs('input', { data: { text: 'Only here.' } }));
+    await observeSession(c, local, obs('session_ended'));
+    alice.git('commit', '-q', '-am', 'shout');
+    const sha = alice.git('rev-parse', 'HEAD');
+    await until('the guide', () => record(alice.dir, sha)?.guide ? true : undefined);
+    const pushed = spawnSync('git', ['push', 'origin', 'main'], { cwd: alice.dir, encoding: 'utf8', windowsHide: true });
+    assert.equal(pushed.status, 0, pushed.stderr);
+    assert.deepEqual((await call(c, '/team', { action: 'pushed', sessions: [whole, partly, local] })).sessions,
+      { [whole]: 'all', [partly]: 'all', [local]: 'none' });
+
+    // Recorded on after its push: the store holds only an older version of it.
+    await observeSession(c, partly, obs('input', { data: { text: 'One more thing.' } }));
+    await observeSession(c, partly, obs('session_ended'));
+    const out: string[] = [];
+    const io = { say: (line: string) => { out.push(line); }, ask: { yes: async () => undefined, choose: async () => undefined } };
+    assert.equal(await deleteCommand(c, { names: [], pushed: true, yes: true }, true, io), 0);
+    const text = out.join('\n');
+    assert.match(text, /\(1 session origin holds only in part \(an older version\), left out: push first\)/);
+    assert.match(text, /\(1 session never pushed to origin, left out\)/);
+    assert.match(text, /Deleted 1 session\./);
+    const left = (await call(c, '/view', { view: 'project', workspaceRoot: alice.dir })).sessions.map((s: any) => s.captureId).sort();
+    assert.deepEqual(left, [local, partly].sort());
+
+    // team delete and prune remove for everyone, so they follow agents: too (policy 3.7).
+    const onRemote = () => execFileSync('git', ['--git-dir', origin, 'for-each-ref', '--format=%(refname)', 'refs/wisdom/*/sessions/*/*'], { encoding: 'utf8' }).trim();
+    assert.match(onRemote(), /\/partly-session$/m);
+    // Not spawnSync: the daemon answering it runs in this process.
+    const wisdom = (...args: string[]) => new Promise<{ status: number | null; stdout: string; stderr: string }>(resolve => {
+      const child = spawn(process.execPath, [fileURLToPath(new URL('../src/bin.js', import.meta.url)), ...args, '--data', alice.data],
+        { cwd: alice.dir, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, CI: '1' } });
+      let stdout = '', stderr = '';
+      child.stdout.on('data', chunk => stdout += chunk); child.stderr.on('data', chunk => stderr += chunk);
+      child.on('close', status => resolve({ status, stdout, stderr }));
+    });
+    const preview = await wisdom('team', 'delete', 'partly-session', '--preview');
+    assert.equal(preview.status, 0, preview.stderr);
+    assert.match(preview.stdout, /\/partly-session {2}yours, pi, started \d{4}-\d\d-\d\d, pushed /);
+    assert.match(preview.stdout, /This session would go from the team's store for everyone/);
+    const manual = await wisdom('team', 'delete', 'partly-session', '--yes');
+    assert.equal(manual.status, 1);
+    assert.match(manual.stdout, /Nothing deleted: --yes counts only with agents: trusted in wisdom\.yaml\. .*: wisdom team delete partly-session$/m);
+    const nobody = await wisdom('team', 'delete', 'partly-session');
+    assert.equal(nobody.status, 1);
+    assert.match(nobody.stdout, /Nothing deleted: deleting needs a yes from a person at a terminal\. Run there: wisdom team delete partly-session/);
+    assert.match(onRemote(), /\/partly-session$/m, 'still on the remote');
+    // Prune lists first and removes only what it showed.
+    fs.writeFileSync(policyFile, stringify({ ...parse(fs.readFileSync(policyFile, 'utf8')), retentionDays: 1, keepReferenced: false }));
+    const later = Date.now() + 9 * 86_400_000;
+    assert.equal((await prune(daemon.captures, undefined, later, { preview: true })).length, 2, 'both on the remote, whatever was deleted here');
+    assert.deepEqual(await prune(daemon.captures, undefined, later, { only: [] }), []);
+    assert.match(onRemote(), /\/partly-session$/m, 'nothing it was not shown');
+    fs.writeFileSync(path.join(alice.dir, 'wisdom.yaml'), 'version: 1\nagents: trusted\n');
+    const trusted = await wisdom('team', 'delete', 'partly-session', '--yes');
+    assert.equal(trusted.status, 0, trusted.stdout + trusted.stderr);
+    assert.match(trusted.stdout, /Confirmed with --yes, as agents: trusted in wisdom\.yaml allows\.\nDeleted .*\/partly-session from the team remote/);
+    assert.doesNotMatch(onRemote(), /partly-session/);
+    assert.match(onRemote(), /\/whole-session$/m, 'a local delete never touches the remote');
+  } finally { await daemon.close(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); }
 });

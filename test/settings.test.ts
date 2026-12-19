@@ -29,7 +29,7 @@ test('no wisdom.yaml, or the written one with only comments, means every default
     write(root, uncommented);
     assert.deepEqual(readSettings(root), { version: 1, harnesses: { claude: true, codex: true, pi: true }, paths: { claude: 'claude', codex: 'codex' },
       skill: true, recording: { idleMinutes: 10, maxFileMB: 1, ignore: [], skipFolders: [] }, daemon: { port: 7434, dashboard: true },
-      guides: { useModel: false, model: 'claude-haiku-5-5', timeoutSeconds: 150, turns: 30, extra: '' },      share: { secrets: 'ask' }, prices: {}, handoff: { longSessionTokens: 150000, extra: '' } });
+      guides: { useModel: false, model: 'claude-haiku-5-5', timeoutSeconds: 150, turns: 30, extra: '' },      share: { secrets: 'ask' }, prices: {}, handoff: { longSessionTokens: 150000, extra: '' }, agents: 'manual' });
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 

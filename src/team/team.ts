@@ -7,7 +7,7 @@ import { view } from '../read/views.js';
 import { explainsAll, projectOf, type CommitRecord, type RecordGuide } from './commits.js';
 import { checkRecord } from '../commit-rules/check.js';
 import { passed, settleFinal, settleRecord, type Stored } from '../commit-rules/records.js';
-import { gitError, gitIdentity, gitText, oldPolicyNote, readPolicy, recordIds, recordRef, recorderId, teamCommit, refExists, refSafe, sessionRef, trusted, type Policy } from './gitrefs.js';
+import { gitError, gitIdentity, gitText, oldPolicyNote, readPolicy, recordIds, recordRef, recorderId, recorderIn, teamCommit, refExists, refSafe, sessionRef, trusted, type Policy } from './gitrefs.js';
 import { addedTo, carriedRecords, followLinks, linkWords, loadLinks, readLink } from './links.js';
 import { writeJson } from '../storage/ledger.js';
 import { commitData } from '../commit-data/index.js';
@@ -223,6 +223,29 @@ export async function pushLinks(project: string, remoteName?: string, tips?: str
 }
 
 export const sessionKey = (recorder: string, id: string) => `${recorder}/${refSafe(id)}`;
+
+/** How much of each of these sessions the team's store holds now, asked of the store itself (a
+ * version written here is not yet sent: a push writes it first). `all`: the store has the version
+ * written here and it holds every record this session has; `part`: it has an older one, or one
+ * this clone cannot read; `none`: nothing. For `wisdom delete --pushed`: only `all` is safe to
+ * delete here, since the rest would be lost. */
+export async function pushedSessions(captures: SessionStore, dataDir: string, ids: string[], remoteName?: string): Promise<{ remote: string; sessions: Record<string, 'all' | 'part' | 'none'> }> {
+  const project = projectOf(captures);
+  const { remote, index } = await teamIndex(project, policyOrThrow(project), remoteName);
+  const me = recorderId(dataDir);
+  const kept = commitData(project).sessions;
+  const sessions: Record<string, 'all' | 'part' | 'none'> = {};
+  for (const id of ids) {
+    const key = sessionKey(me, id);
+    const there = index.get({ kind: 'session', id: key });
+    if (!there) { sessions[id] = 'none'; continue; }
+    let lastSeq: unknown;
+    try { lastSeq = there === kept.version('own', key) ? JSON.parse(kept.file(there, 'meta.json')?.toString('utf8') ?? '{}').lastSeq : undefined; }
+    catch { lastSeq = undefined; }
+    sessions[id] = lastSeq !== undefined && lastSeq === captures.database.lastSeq(id) ? 'all' : 'part';
+  }
+  return { remote: remote.name, sessions };
+}
 
 /** Records of the commits in `history`, or reached through this clone's links from one of them
  * (`linked`), that the remote does not have in this version, of commits made in team mode
@@ -518,8 +541,24 @@ async function deleteKeys(project: string, remote: TeamRemote, keys: string[], w
   }
 }
 
-/** `wisdom team delete <session>`: by its ID, a prefix, or its full key (recorder/session). */
-export async function deleteTeamSession(captures: SessionStore, dataDir: string, name: string, remoteName?: string): Promise<string> {
+/** A pushed session as a person reads it before it is removed: its key, whose it is, its agent,
+ * and when it started and was last pushed (from its meta.json, when this clone can read it). */
+export interface TeamSession { key: string; mine: boolean; harness?: string; startedAt?: string; pushedAt?: string }
+
+function describeKeys(project: string, dataDir: string, keys: string[]): TeamSession[] {
+  const me = recorderIn(dataDir);
+  const sessions = commitData(project).sessions;
+  return keys.map(key => {
+    const version = sessions.version('team', key) ?? sessions.version('own', key);
+    let meta: any = {};
+    try { meta = version ? JSON.parse(sessions.file(version, 'meta.json')?.toString('utf8') ?? '{}') : {}; } catch { /* described by its key alone */ }
+    return { key, mine: !!me && key.startsWith(`${me}/`), harness: meta.harness, startedAt: meta.startedAt, pushedAt: meta.pushedAt };
+  });
+}
+
+/** `wisdom team delete <session>`: by its ID, a prefix, or its full key (recorder/session).
+ * `preview`: name it, remove nothing. */
+export async function deleteTeamSession(captures: SessionStore, dataDir: string, name: string, remoteName?: string, preview = false): Promise<TeamSession> {
   const project = projectOf(captures);
   const policy = policyOrThrow(project);
   const { remote, index } = await teamIndex(project, policy, remoteName);
@@ -527,13 +566,15 @@ export async function deleteTeamSession(captures: SessionStore, dataDir: string,
   const keys = refs.ids('session');
   const matches = keys.filter(key => key === name || key.split('/')[1] === refSafe(name) || (name.length >= 8 && key.split('/')[1]?.startsWith(name)));
   if (matches.length !== 1) throw new Error(matches.length ? `"${name}" matches ${matches.length} pushed sessions: ${matches.join(', ')}. Use the full key.` : `No pushed session matches "${name}".`);
-  await deleteKeys(project, remote, matches, 'deleted');
-  return matches[0];
+  const [found] = describeKeys(project, dataDir, matches);
+  if (!preview) await deleteKeys(project, remote, matches, 'deleted');
+  return found;
 }
 
 /** `wisdom team prune`: remove pushed sessions older than the policy's retention, keeping any
- * a pushed record still names when the policy says so. */
-export async function prune(captures: SessionStore, remoteName?: string, now = Date.now()): Promise<string[]> {
+ * a pushed record still names when the policy says so. `options.preview`: list them, remove
+ * nothing; `options.only`: remove only these of them (the ones a person was shown). */
+export async function prune(captures: SessionStore, remoteName?: string, now = Date.now(), options: { preview?: boolean; only?: string[] } = {}): Promise<string[]> {
   const project = projectOf(captures);
   const policy = policyOrThrow(project);
   if (!policy.retentionDays) throw new Error('wisdom-team.yaml sets no retentionDays, so nothing is pruned.');
@@ -554,9 +595,14 @@ export async function prune(captures: SessionStore, remoteName?: string, now = D
     const meta = sessions.file(sha, 'meta.json');
     const startedAt = meta ? Date.parse(JSON.parse(meta.toString('utf8')).startedAt) : NaN;
     return Number.isFinite(startedAt) && startedAt < cutoff && !referenced.has(key) ? [key] : [];
-  });
-  await deleteKeys(project, remote, old, 'retention');
+  }).filter(key => !options.only || options.only.includes(key));
+  if (!options.preview) await deleteKeys(project, remote, old, 'retention');
   return old;
+}
+
+/** What `prune` would remove, described for the person to read first. */
+export async function pruneList(captures: SessionStore, dataDir: string, remoteName?: string): Promise<TeamSession[]> {
+  return describeKeys(projectOf(captures), dataDir, await prune(captures, remoteName, Date.now(), { preview: true }));
 }
 
 /** `wisdom team check --range base..head`, for CI: every commit of the PR with agent work has a
