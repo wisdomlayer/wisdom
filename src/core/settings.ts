@@ -131,7 +131,7 @@ version: 1
 #                           #   then: ask you, redact them all, or keep them
 
 # guides:               # each agent commit's guide
-#   useModel: false     # true: a model writes it; false: plain, from the record (wisdom guide model on|off)
+#   useModel: false     # beta: true, a model writes it; false: plain, from the record (wisdom guide model on|off)
 #                       #   in team mode, wisdom-team.yaml decides these four, the same for everyone
 #   model: ${DEFAULT_MODEL}
 #   timeoutSeconds: 150 # give up on one guide after this long
