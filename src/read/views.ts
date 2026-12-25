@@ -6,12 +6,16 @@ import { EvidenceReader, evidenceVersion } from '../storage/evidence.js';
 import { conversation } from './conversation.js';
 import { stats } from './stats.js';
 import { estimateCost } from './prices.js';
-import { TRANSCRIPT } from '../storage/session-files.js';
+import { readingOnce, TRANSCRIPT } from '../storage/session-files.js';
 
 /** The dashboard's reads. It draws whole sessions, so it receives records as stored;
  * agents read through the ledger in discovery.ts instead.
  */
 export function view(captures: SessionStore, request: Exclude<ViewRequest, { view: 'shared' }>): unknown {
+  return readingOnce(() => answer(captures, request));
+}
+
+function answer(captures: SessionStore, request: Exclude<ViewRequest, { view: 'shared' }>): unknown {
   switch (request.view) {
     case 'projects': return stats(captures, {});
     case 'project': return stats(captures, { workspaceRoot: request.workspaceRoot });

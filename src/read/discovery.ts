@@ -2,6 +2,7 @@ import path from 'node:path';
 import { forRecord, type CopyNote, type Lookup, type SessionStore, type SharedInfo, type SharedSession } from '../storage/store.js';
 import { ledgerSchema, type LedgerRecord, type LedgerRequest, type Manifest } from '../core/schema.js';
 import { EvidenceReader, evidenceVersion } from '../storage/evidence.js';
+import { readingOnce } from '../storage/session-files.js';
 import { betterResult, conversation, type Change, type Subagent, type TurnItem } from './conversation.js';
 import { nameOne } from './names.js';
 import { SearchIndex, type KeptTurn, type SearchHit, type SearchQuery, type SearchSession, type SearchTurn } from './search.js';
@@ -35,6 +36,10 @@ type Context = { captures: SessionStore; version: number; manifest: Manifest; re
 export function ledger(captures: SessionStore, input: unknown, shared: SharedSession[] = [],
   stores: Lookup = id => captures.database.manifests().some(m => m.captureId === id) ? captures : undefined,
   copy?: CopyNote, filters?: LoadedFilters): string {
+  return readingOnce(() => answer(captures, input, shared, stores, copy, filters));
+}
+
+function answer(captures: SessionStore, input: unknown, shared: SharedSession[], stores: Lookup, copy?: CopyNote, filters?: LoadedFilters): string {
   const parsed = ledgerSchema.safeParse(input);
   if (!parsed.success) throw new Error(`Invalid ledger request. ${parsed.error.issues.map(i => `${i.path.join('.') || 'request'}: ${i.message}`).join('; ')}. `
     + 'Use { glance: true } to list sessions, { capture, glance: true } for one session, or { capture, open: "t1" }.');
@@ -428,7 +433,7 @@ function searchSessions(sources: Source[], captures: SessionStore, version: numb
     const at = store === captures ? version : store.database.revision;
     const newest = (versions.get(store) ?? versions.set(store, store.database.sessionVersions(at)).get(store)!).get(captureId);
     return newest === undefined ? [] : [{ id, stamp: `${store.dataDir}/${captureId}@${newest}`,
-      turns: held => searchTurns({ captures: store, version: at, manifest: store.get(captureId).manifest, reader: new EvidenceReader(store) }, held) }];
+      turns: held => readingOnce(() => searchTurns({ captures: store, version: at, manifest: store.get(captureId).manifest, reader: new EvidenceReader(store) }, held)) }];
   });
 }
 

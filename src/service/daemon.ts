@@ -11,6 +11,7 @@ import { Captures } from '../record/captures.js';
 import { SharedLibrary, readLedger, readView } from '../share/shared.js';
 import { hookSchema, viewSchema } from '../core/schema.js';
 import { writeJson } from '../storage/ledger.js';
+import { forgetPayloads } from '../storage/session-files.js';
 import { CAPTURE_API, type Connection } from './contract.js';
 import { startDashboard } from './dashboard.js';
 import { startCommits } from './commits.js';
@@ -103,8 +104,11 @@ export async function startDaemon(dataDir: string, port = 7434, options: { dashb
   const library = new SharedLibrary(path.join(dataDir, 'shared'), () => captures.database.manifests().map(m => m.captureId));
   const watcher = new CommitWatcher(captures, dataDir);
   const checks = doctor(dataDir);
-  // What a deletion took out must not stay in the search index either.
-  const forgetSearched = () => keepSearched(captures, [...captures.database.manifests().map(m => m.captureId), ...library.sessions().map(s => s.name)]);
+  // What a deletion took out must not stay in memory either: the search index, the payloads read lately.
+  const forgetSearched = () => {
+    forgetPayloads();
+    keepSearched(captures, [...captures.database.manifests().map(m => m.captureId), ...library.sessions().map(s => s.name)]);
+  };
   const token = randomBytes(32).toString('hex');
   let dashboard: ReturnType<typeof startDashboard> | undefined;
   let commits: ReturnType<typeof startCommits> | undefined;
