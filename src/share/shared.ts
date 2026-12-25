@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Captures } from '../record/captures.js';
+import { teamImportsFile } from '../core/paths.js';
 import { LedgerDatabase } from '../storage/database.js';
 import { ledger, prepareSearch } from '../read/discovery.js';
 import { Ledger, hash, writeJson } from '../storage/ledger.js';
@@ -73,9 +74,6 @@ export class SharedStore implements SessionStore {
 
   get ids(): string[] { return [...this.ledgers.keys()]; }
 }
-
-/** `wisdom team fetch` lists here, by teammate and session, which copies it brought. */
-export const teamImportsFile = (dataDir: string) => path.join(dataDir, 'team-imports.json');
 
 /** Every shared file imported into this project, kept in `.wisdom/shared/<folder>/`, in two worlds
  * (policy 5.41): copies a team fetch brought (listed in `team-imports.json` by recorder and session,

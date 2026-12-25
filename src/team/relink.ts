@@ -7,7 +7,7 @@ import { gitHost, type GitHost, type PullRequest } from '../git-host/index.js';
 import { FETCHED, fetchAllRecords, fetchRecordsOf, policyOrThrow, sessionKey, teamIndex } from './team.js';
 import type { TeamIndex } from './team-store/index.js';
 import type { CommitRecord } from './commits.js';
-import { wisdomVersion } from '../setup/doctor.js';
+import { wisdomVersion } from '../core/version.js';
 
 /** `wisdom team relink`: write the links nobody could write when the rewrite happened, then send
  * them. Every link comes from something that proves it, never from a commit message:

@@ -2,7 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { ledgerSchema } from '../core/schema.js';
 import { SEARCH_WAIT, call } from './client.js';
-import type { Connection } from './daemon.js';
+import type { Connection } from './contract.js';
 
 export function createLedgerMcp(connection: Connection): McpServer {
   const server = new McpServer({ name: 'wisdom-ledger', version: '0.4.0' });

@@ -102,3 +102,8 @@ export function disconnectedFile(dataDir: string): string {
 export function spoolDir(dataDir: string): string {
   return path.join(dataDir, 'spool');
 }
+
+/** `wisdom team fetch` lists here, by teammate and session, which copies it brought. */
+export function teamImportsFile(dataDir: string): string {
+  return path.join(dataDir, 'team-imports.json');
+}

@@ -1,5 +1,5 @@
 import { call } from '../service/client.js';
-import type { Connection } from '../service/daemon.js';
+import type { Connection } from '../service/contract.js';
 import type { SetupIO } from '../setup/setup.js';
 
 /** `wisdom delete`: this project's own sessions, by name or by selector, deleted from this

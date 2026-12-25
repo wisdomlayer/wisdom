@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { call } from '../service/client.js';
-import type { Connection } from '../service/daemon.js';
+import type { Connection } from '../service/contract.js';
 import { adapter, userHome } from '../harnesses/index.js';
 import { hookState, settingsFiles, type Place } from '../harnesses/launch.js';
 import { moveFolder } from '../harnesses/types.js';

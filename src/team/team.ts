@@ -15,7 +15,8 @@ import { versionHere } from '../commit-data/git-refs.js';
 import { SendFailed, teamRemote, type TeamIndex, type TeamItem, type TeamRemote, type Versioned } from './team-store/index.js';
 import { redactSecrets, scanSecrets } from '../share/secrets.js';
 import type { SessionStore } from '../storage/store.js';
-import { teamImportsFile, type SharedLibrary } from '../share/shared.js';
+import { teamImportsFile } from '../core/paths.js';
+import type { SharedLibrary } from '../share/shared.js';
 
 /** Team mode: sessions and commit records travel through the team's own git remote as hidden
  * refs, never a branch and never to Wisdom. Sessions go first, then the records that point to
@@ -455,7 +456,6 @@ export async function push(captures: SessionStore, dataDir: string, remoteName?:
 }
 
 interface Imports { [key: string]: { commit: string; shareId: string } }
-const importsFile = teamImportsFile;
 
 /** `wisdom team fetch`: only what this clone's own branches reach (policy 5.22): their commits'
  * records and links, the records those links lead to, and the teammates' sessions those records
@@ -486,7 +486,7 @@ export async function fetchTeam(captures: SessionStore, library: SharedLibrary, 
     for (const s of record?.sessions ?? []) if (s.recorder && s.recorder !== me) keys.add(sessionKey(s.recorder, s.id));
   }
   await bring(project, remote, refs, [...keys].filter(key => !deleted.has(key)).map((id): TeamItem => ({ kind: 'session', id })));
-  const imports: Imports = fs.existsSync(importsFile(dataDir)) ? JSON.parse(fs.readFileSync(importsFile(dataDir), 'utf8')) : {};
+  const imports: Imports = fs.existsSync(teamImportsFile(dataDir)) ? JSON.parse(fs.readFileSync(teamImportsFile(dataDir), 'utf8')) : {};
   const imported: string[] = [], removed: string[] = [];
   const sharesKept: { session: string; share: string }[] = [];
   for (const [key, sha] of data.sessions.list('team')) {
@@ -518,7 +518,7 @@ export async function fetchTeam(captures: SessionStore, library: SharedLibrary, 
     data.sessions.drop('team', key);
     if (key.startsWith(`${me}/`)) data.sessions.drop('own', key);
   }
-  writeJson(importsFile(dataDir), imports);
+  writeJson(teamImportsFile(dataDir), imports);
   return { imported, removed, notRemoved: library.pending.length, records: data.records.list('own').size, sharesKept };
 }
 

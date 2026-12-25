@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { call } from '../service/client.js';
-import type { Connection } from '../service/daemon.js';
+import type { Connection } from '../service/contract.js';
 import { adapter } from '../harnesses/index.js';
 import { differingFiles, fetchedRefusal } from './clone.js';
 import { gitText } from '../team/gitrefs.js';

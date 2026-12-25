@@ -11,25 +11,14 @@ import { Captures } from '../record/captures.js';
 import { SharedLibrary, readLedger, readView } from '../share/shared.js';
 import { hookSchema, viewSchema } from '../core/schema.js';
 import { writeJson } from '../storage/ledger.js';
+import { CAPTURE_API, type Connection } from './contract.js';
 import { startDashboard } from './dashboard.js';
 import { startCommits } from './commits.js';
 import { CommitWatcher } from '../team/watch.js';
 import { cleanTeam } from '../team/clean.js';
 import { deleteTeamSession, fetchTeam, prune, pruneList, push, pushedSessions } from '../team/team.js';
 
-/** Bumped when the daemon's contract changes (capture opening or reading). A daemon
- * started from an older build keeps running old code in memory, so clients check this.
- */
-// 11: hook events may carry a handoff, and the export view exists.
-// 12: /import, and the shared and transcript views.
-// 13: the markdown view.
-// 15: /delete, /storage, /doctor and /repair.
-// 16: glance with commit.
-// 17: /team; commit records.
-// 18: /guide removed: guides are written by the git hooks.
-// 19: /resolve finds the session that took a handoff.
-// 20: glance with search, file and since.
-export const CAPTURE_API = 20;
+export type { Connection } from './contract.js';
 
 const cli = fileURLToPath(new URL('../cli.js', import.meta.url));
 
@@ -81,8 +70,6 @@ function deleteSessions(captures: Captures, input: unknown) {
     catch (error) { return { session, error: error instanceof Error ? error.message : String(error) }; }
   }) };
 }
-
-export interface Connection { url: string; token: string; pid: number }
 
 async function body(request: http.IncomingMessage): Promise<unknown> {
   const chunks: Buffer[] = [];

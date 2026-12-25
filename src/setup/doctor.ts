@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { call } from '../service/client.js';
-import { CAPTURE_API, type Connection } from '../service/daemon.js';
+import { CAPTURE_API, type Connection } from '../service/contract.js';
 import { harnessHome, movedFrom, spoolDir } from '../core/paths.js';
 import { harnessPath, readSettings, SETTINGS_FILE, settingsOrDefaults } from '../core/settings.js';
 import { hookCommand, hookState, resolveCommand, skillState, type Command, type Place } from '../harnesses/launch.js';
@@ -12,6 +12,7 @@ import { gitText, oldPolicyNote, POLICY_FILE, policyCommands, readPolicy, truste
 import { ENTERPRISE, findStore } from '../team/team-store/index.js';
 import { hookLoss, hookStates } from '../team/hookfiles.js';
 import { plain, type Paint } from '../core/style.js';
+import { wisdomVersion } from '../core/version.js';
 
 export type Level = 'ok' | 'note' | 'problem';
 export interface Check { level: Level; name: string; detail: string; fix?: string }
@@ -20,10 +21,6 @@ export interface Check { level: Level; name: string; detail: string; fix?: strin
  * doctor only says so, because native formats can change between versions.
  */
 const testedWith = { 'claude-code': '2.1.317', codex: '0.164.0', pi: '1.2.0' };
-
-export function wisdomVersion(): string {
-  return JSON.parse(fs.readFileSync(new URL('../../../package.json', import.meta.url), 'utf8')).version;
-}
 
 /** The version a harness reports, or undefined when it cannot be found or run. */
 function versionOf(program: () => Command): string | undefined {
