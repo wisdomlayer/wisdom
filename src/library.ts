@@ -3,6 +3,7 @@
  * contract (docs/library.md): how Wisdom stores sessions stays private and may change. Nothing here
  * writes to disk, starts the daemon or uses the network (test/modules.test.ts, test/library.test.ts). */
 import { ledger } from './read/discovery.js';
+import { givenCommit } from './read/given.js';
 import { names } from './read/names.js';
 import { BUILT_IN } from './read-filters/builtin/index.js';
 import { FILTER_NAME, type Filter } from './read-filters/types.js';
@@ -135,9 +136,55 @@ export async function answer(session: OpenedSession, request: ReadRequest, optio
   if (!store) throw new Error(`Session ${session.name} is closed.`);
   const { capture, ...asked } = request;
   if (capture !== undefined && capture !== session.name && !names(session.id, capture)) throw new Error(`This is session ${session.name}, not "${capture}".`);
-  for (const other of ['commit', 'search', 'file', 'since']) if (other in asked) throw new Error(`${other} is not a read of one session: send glance or open.`);
+  for (const other of ['commit', 'search', 'file', 'since']) if (other in asked) throw new Error(`${other} is not a read of one session: send glance or open${other === 'commit' ? ', or use answerCommit' : ''}.`);
   return ledger(store, { ...asked, capture: session.id }, [], undefined, { as: session.name, lines: [] },
     { filters: chosen(request.filter, options.filters ?? []), notes: [], asked: request.filter ?? [] });
+}
+
+/** A stored record or link, as it was sent: its JSON, as text, bytes or already read. */
+export type CommitJson = string | Uint8Array | object;
+type Maybe<T> = T | undefined | Promise<T | undefined>;
+
+/** What your program holds about commits. Each function gets a full commit hash and gives
+ * undefined for what it does not have. */
+export interface CommitSource {
+  /** A commit's record (record.json), asked for the commit and those its links lead to. */
+  record(commit: string): Maybe<CommitJson>;
+  /** A commit's link (link.json): the commits a rewritten one came from. */
+  link?(commit: string): Maybe<CommitJson>;
+  /** A session a record cites, opened, to check that it still holds the steps cited. The program
+   * closes it. Steps of a session not given here are counted as not checked. */
+  session?(id: string, recorder?: string): Maybe<OpenedSession>;
+}
+
+export interface CommitRequest {
+  glance?: true;
+  /** The full hash: there is no repository here to look a short one or a branch up in. */
+  commit: string;
+  /** Continue a long reply from this line, as its last line says. */
+  from?: number;
+}
+
+/** The text of `wisdom glance --commit`, from the commit's record and links, with no git repository.
+ * It works nothing out itself: with no record it says so, and what only the repository could tell
+ * is said to be not known. */
+export async function answerCommit(request: CommitRequest, source: CommitSource): Promise<string> {
+  const { glance, commit, from, ...other } = request;
+  if (Object.keys(other).length) throw new Error(`${Object.keys(other).join(', ')} does not go with commit: send { glance: true, commit }.`);
+  if (typeof commit !== 'string' || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)) throw new Error(`commit needs the full commit hash, not ${JSON.stringify(commit)}.`);
+  if (from !== undefined && !(Number.isInteger(from) && from >= 1)) throw new Error('from needs a line number, as the last line of a reply says.');
+  return givenCommit(commit, {
+    record: sha => source.record(sha),
+    link: sha => source.link?.(sha),
+    session: async (id, recorder) => {
+      const session = await source.session?.(id, recorder);
+      if (!session) return undefined;
+      const store = stores.get(session);
+      if (!store) throw new Error(`Session ${session.name} is closed.`);
+      if (session.id !== id) throw new Error(`Session ${id} was asked for, and ${session.id} given.`);
+      return { store, name: session.name };
+    },
+  }, from);
 }
 
 /** The filters a request names, in its order, out of the ones the program allows. */

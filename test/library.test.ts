@@ -13,7 +13,7 @@ import { startDaemon } from '../src/service/daemon.js';
 import { draftShare, writeShare } from '../src/share/share.js';
 import { SharedLibrary } from '../src/share/shared.js';
 import { ledger } from '../src/read/discovery.js';
-import { answer, builtInFilters, openSession, type ReadFilter, type ReadItem, type ReadRequest } from '../src/library.js';
+import { answer, answerCommit, builtInFilters, openSession, type ReadFilter, type ReadItem, type ReadRequest } from '../src/library.js';
 import { openSession as record, observeSession } from './session.js';
 
 /** Two recorded sessions, the first with a long turn, a failure, a subagent and native lines; shared
@@ -108,7 +108,7 @@ test('the library is what the package offers as /read, its types stand alone, an
   try {
     const bytes = fs.readFileSync(one);
     const offered = await import('@wisdomlayer/wisdom/read' as string) as typeof import('../src/library.js');
-    assert.deepEqual(Object.keys(offered).sort(), ['answer', 'builtInFilters', 'openSession']);
+    assert.deepEqual(Object.keys(offered).sort(), ['answer', 'answerCommit', 'builtInFilters', 'openSession']);
     await assert.rejects(import('@wisdomlayer/wisdom/dist/src/storage/ledger.js' as string), /not defined by "exports"/);
     const types = fs.readFileSync(path.join(project, 'dist/src/library.d.ts'), 'utf8');
     assert.doesNotMatch(types, /from '\.|import\(/, 'only library.d.ts ships, so it may name no other file');
@@ -166,4 +166,100 @@ test('only the filters the program passes can run, only when asked for, and each
     await assert.rejects(answer(session, { open: 't1' }, { filters: [{ ...short, name: 'Bad Name' }] }), /Not a filter: "Bad Name"/);
     session.close();
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+const sha = (n: number) => String(n).repeat(40);
+const step = (session: string, position: string, more: object = {}) => ({ session, position, attribution: 'observed-during-tool', before: 'b', after: 'a', ...more });
+/** A stored record: one file, one piece, from the steps given. */
+const recordOf = (commit: string, steps: object[], more: object = {}) => ({
+  kind: 'wisdom-commit-record', version: 1, made: 'commit', madeAt: '2026-11-20T10:00:05.000Z', wisdomVersion: '0.13.0', recorder: 'rec-a',
+  commit: { sha: commit, parent: sha(0), subject: `work ${commit[0]}`, committedAt: '2026-11-20T10:00:00Z', tree: 't' }, steps,
+  files: [{ path: 'a.ts', operation: 'modify', added: 1, removed: 1, complete: true, chain: steps.map((_, i) => i), pieces: [{ header: '@@ -1 +1 @@', steps: steps.map((_, i) => i), unexplained: 0 }] }],
+  sessions: [...new Set(steps.map((s: any) => s.session))].map(id => ({ id, harness: 'claude-code', positions: steps.filter((s: any) => s.session === id).map((s: any) => s.position), turns: [1, 1] })), ...more });
+const linkOf = (commit: string, from: string[], more: object = {}) => ({ kind: 'wisdom-commit-link', version: 1, commit, from, how: 'amend', basis: 'git', writtenAt: '', writer: 'rec-a', ...more });
+/** A source that answers from maps, as JSON text, later; and what it was asked. */
+function held(records: object[], links: object[] = []) {
+  const asked: string[] = [];
+  const find = (kind: string, all: object[], idOf: (item: any) => string) => async (commit: string) => {
+    asked.push(`${kind} ${commit[0]}`);
+    const found = all.find(item => idOf(item) === commit);
+    return found && JSON.stringify(found);
+  };
+  return { asked, record: find('record', records, r => r.commit.sha), link: find('link', links, l => l.commit) };
+}
+
+test('a commit is read from its record and links alone: rewritten commits lead to the work, and what git knew is said to be unknown', async () => {
+  const read = (n: number, source: Parameters<typeof answerCommit>[1]) => answerCommit({ glance: true, commit: sha(n) }, source);
+  const work = [step('session-one-1', 't1/c1')];
+
+  // No record: said, never worked out.
+  const none = await read(1, held([]));
+  assert.match(none, /^commit 111111111111\nno record of this commit was given, so what made it is not known here$/m);
+  assert.doesNotMatch(none, /worked out|not recorded/);
+
+  // Its own record explains it: the link is told, the records behind it are not asked for beyond one.
+  const own = held([recordOf(sha(1), work, { patchId: 'p1' }), recordOf(sha(2), work, { patchId: 'p2' })], [linkOf(sha(1), [sha(2)])]);
+  const amended = await read(1, own);
+  assert.match(amended, /1 step not checked: their sessions were not given/);
+  assert.match(amended, /its change differs from the commit it came from \(edited in the rewrite\)/);
+  assert.match(amended, /the record from before: commit 222222222222/);
+  assert.deepEqual(own.asked.sort(), ['link 1', 'record 1', 'record 2']);
+  assert.doesNotMatch(await read(1, held([recordOf(sha(1), work, { patchId: 'p' }), recordOf(sha(2), work, { patchId: 'p' })], [linkOf(sha(1), [sha(2)])])), /edited in the rewrite/);
+  assert.match(await read(1, held([recordOf(sha(1), work), recordOf(sha(2), work)], [linkOf(sha(1), [sha(2)])])), /whether the change was edited in the rewrite is not known here/);
+
+  // A squash of two, one of them amended before, one not held; and links that go round in a circle.
+  const squash = held([recordOf(sha(4), work)], [linkOf(sha(1), [sha(2), sha(3)], { how: 'squash-merge', basis: 'github', pr: 7 }), linkOf(sha(2), [sha(4)]), linkOf(sha(4), [sha(1)])]);
+  const merged = await read(1, squash);
+  assert.match(merged, /no record of its own/);
+  assert.match(merged, /squash merge of PR #7.*it came from 2 commits/);
+  assert.match(merged, /── from: 444444444444\nthrough 222222222222: /);
+  assert.match(merged, /── from: 333333333333\nno record of this commit was given: not pushed, or made without Wisdom$/m);
+  assert.doesNotMatch(merged, /wisdom team fetch|wisdom glance/, 'no advice for a project this reader may not have');
+  assert.equal(new Set(squash.asked).size, squash.asked.length, 'each is asked for once');
+
+  // Given as an object or as bytes: the same.
+  const plain = recordOf(sha(1), work);
+  assert.equal(await read(1, { record: c => c === sha(1) ? plain : undefined }), await read(1, { record: c => c === sha(1) ? Buffer.from(JSON.stringify(plain)) : undefined }));
+
+  await assert.rejects(answerCommit({ commit: 'HEAD' }, held([])), /needs the full commit hash, not "HEAD"/);
+  await assert.rejects(answerCommit({ commit: sha(1), at: 3 } as any, held([])), /at does not go with commit/);
+  await assert.rejects(answerCommit({ commit: sha(1), from: 0 }, held([])), /from needs a line number/);
+  await assert.rejects(read(1, { record: () => plain && recordOf(sha(2), work) }), /is of another commit, 222222222222/);
+  await assert.rejects(read(1, { record: () => '{oops' }), /The record given for commit 111111111111 is not JSON/);
+  await assert.rejects(read(1, { record: () => ({ kind: 'other' }) }), /is not a commit record this version reads/);
+  await assert.rejects(read(1, { record: () => undefined, link: () => linkOf(sha(2), [sha(3)]) }), /is not a link of that commit/);
+});
+
+test('a commit\'s steps are checked against the sessions given, each under the name the program gave it', async () => {
+  const { root, first, one } = await shares();
+  try {
+    const session = openSession(fs.readFileSync(one), { name: 'maya/tests' });
+    const asked: string[] = [];
+    const record = recordOf(sha(1), [step(first, 't1/c1'), step('not-given-1', 't2/c1')]);
+    const text = await answerCommit({ commit: sha(1) }, { record: c => c === sha(1) ? record : undefined,
+      session: (id, recorder) => { asked.push(`${recorder}/${id}`); return id === first ? session : undefined; } });
+    assert.deepEqual(asked, [`rec-a/${first}`, 'rec-a/not-given-1']);
+    // This session never made that change.
+    assert.match(text, /t1\/c1 \(changed since the commit\) in session .*; t2\/c1 in session/);
+    assert.match(text, /1 step changed since · 1 of 2 steps not checked: their sessions were not given/);
+    assert.match(text, /^    maya\/tests  claude-code  t1\/c1/m);
+    assert.match(text, /such as \{"capture":"maya\/tests","open":"t1\/c1"\}/);
+    await assert.rejects(answerCommit({ commit: sha(1) }, { record: () => recordOf(sha(1), [step('not-given-1', 't1')]), session: () => session }), /Session not-given-1 was asked for, and library-session-1 given/);
+    session.close();
+    await assert.rejects(answerCommit({ commit: sha(1) }, { record: () => record, session: () => session }), /is closed/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('a commit is read without starting git or any other process', async () => {
+  const { default: child } = await import('node:child_process');
+  const { syncBuiltinESMExports } = await import('node:module');
+  const real = { execFileSync: child.execFileSync, spawnSync: child.spawnSync, spawn: child.spawn, execFile: child.execFile };
+  const started: string[] = [];
+  for (const name of Object.keys(real) as (keyof typeof real)[]) (child as any)[name] = (file: string) => { started.push(file); throw new Error('no process here'); };
+  syncBuiltinESMExports();
+  try {
+    await answerCommit({ commit: sha(1) }, held([recordOf(sha(2), [step('session-one-1', 't1')])], [linkOf(sha(1), [sha(2)])]));
+    await answerCommit({ commit: sha(3) }, held([]));
+    assert.deepEqual(started, []);
+  } finally { Object.assign(child, real); syncBuiltinESMExports(); }
 });

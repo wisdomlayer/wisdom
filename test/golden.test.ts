@@ -19,7 +19,7 @@ import { call } from '../src/service/client.js';
 import { prCheck } from '../src/team/team.js';
 import { readFile, recordRef } from '../src/team/gitrefs.js';
 import { draftShare, writeShare } from '../src/share/share.js';
-import { answer, openSession as openShared, type ReadRequest } from '../src/library.js';
+import { answer, answerCommit, openSession as openShared, type ReadRequest } from '../src/library.js';
 import { buildData } from '../src/visualizer/build.js';
 import { fixture, input } from './visualizer-fixture.js';
 import { openSession, observeSession } from './session.js';
@@ -149,6 +149,13 @@ test('golden: the ledger\'s default replies for one fixed session and its commit
     golden('open-call', await asRecorded({ open: 't1/c2' }), roots, named);
     golden('open-turn-2', await asRecorded({ open: 't2' }), roots, named);
     golden('glance-session', (await asRecorded({ glance: true })).replace(/^shared copy from .*$/m, `resume with: claude --resume ${id} (in ${dir})`), roots, named);
+
+    // And the commit, from its stored record alone, with no repository. It says so in its last lines,
+    // and leaves out the plain guide a project in local mode builds.
+    const record = readFile(dir, recordRef(sha), 'record.json');
+    const alone = await answerCommit({ glance: true, commit: sha }, { record: () => record, session: () => session });
+    const kept = fs.readFileSync(path.join(GOLDEN, 'glance-commit.txt'), 'utf8').split('\n\nguide · ')[0].replace(/ · version \d+/, '');
+    assert.equal(normalize(alone, roots, named).split('\n\nread from the record and links given')[0], kept);
     session.close();
   } finally { await daemon.close(); fs.rmSync(root, { recursive: true, force: true }); }
 });

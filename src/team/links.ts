@@ -46,11 +46,14 @@ export const exact = (basis: LinkBasis) => STRENGTH[basis] === 3;
 
 export const linkRef = (commit: string) => `refs/wisdom/links/${commit}`;
 
+/** A value that is a link this version reads. */
+export const isLink = (link: any): link is CommitLink => link?.kind === 'wisdom-commit-link' && Array.isArray(link.from) && !!STRENGTH[link.basis as LinkBasis];
+
 function parse(bytes: Buffer | undefined): CommitLink | undefined {
   if (!bytes) return undefined;
   try {
-    const link = JSON.parse(bytes.toString('utf8')) as CommitLink;
-    return link?.kind === 'wisdom-commit-link' && Array.isArray(link.from) && STRENGTH[link.basis] ? link : undefined;
+    const link = JSON.parse(bytes.toString('utf8'));
+    return isLink(link) ? link : undefined;
   } catch { return undefined; }
 }
 

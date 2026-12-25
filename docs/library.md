@@ -45,7 +45,32 @@ await answer(session, { open: 't3', raw: true });   // every item whole
 
 `builtInFilters` are the ones shipped with Wisdom. Your own is an object `{ name, applies(item), filter(item, { items }) }`, where `filter` returns `{ item, left }`: a changed copy, and in words what was left out. Only bodies can change (`text`, `input`, `output`, `patch`). One that throws, or edits the item it was given, leaves it whole, and the reply says so. A filter is code running in your program: pass only those you trust. To run one on every read, add its name to each request; the reply's continue request then keeps it.
 
-Lists, `--search` and `--commit` are not reads of one session, so the library does not answer them.
+Lists and `--search` are not reads of one session, so the library does not answer them.
+
+## `answerCommit({ glance: true, commit }, source)`
+
+The text of `wisdom glance --commit`: each changed piece, with the recorded steps that made it. It needs no git repository. Your program hands over the records and links it holds:
+
+```ts
+import { answerCommit } from '@wisdomlayer/wisdom/read';
+
+await answerCommit({ glance: true, commit: fullHash }, {
+  record: async commit => store.get(`records/${commit}`),       // record.json, or undefined
+  link: async commit => store.get(`links/${commit}`),           // link.json, or undefined
+  session: async (id, recorder) => open.get(`${recorder}/${id}`), // an opened session, or undefined
+});
+```
+
+- `record` and `link` give the JSON as it was stored (text, bytes, or already read). They are asked for the commit, then for the commits its links lead to: a squash merge finds the records of the work it came from ([commit links](team.md#commit-links)).
+- `session` is optional. With it, each cited step is checked against its session, and a step that changed since is marked. Steps whose session is not given are counted in the reply as not checked.
+
+Nothing is guessed. Three things need the repository, and the reply says so where they matter:
+
+- **No record:** `no record of this commit was given, so what made it is not known here`. In a project, Wisdom would work it out from the recordings.
+- **Whether a rewrite edited the change:** told when both commits' records hold the change's fingerprint (`patchId`), else `not known here`.
+- **Records named only in the commit's message** (`Wisdom-Record:` lines) are not looked for; the reply's last lines say this.
+
+`commit` is the full hash. A long reply ends with the request for the rest, as `answer`'s does, but it is not pinned to a version: a record replaced between two pages can shift them.
 
 ## What stays the same
 
