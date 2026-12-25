@@ -4,6 +4,8 @@
  * writes to disk, starts the daemon or uses the network (test/modules.test.ts, test/library.test.ts). */
 import { ledger } from './read/discovery.js';
 import { names } from './read/names.js';
+import { BUILT_IN } from './read-filters/builtin/index.js';
+import { FILTER_NAME, type Filter } from './read-filters/types.js';
 import { checkShare, fillDatabase, parseShare } from './share/sharefile.js';
 import { LedgerDatabase } from './storage/database.js';
 import { Ledger } from './storage/ledger.js';
@@ -37,10 +39,54 @@ export interface ReadRequest {
   open?: string;
   /** Taken so a reply's own continue request can be sent back as it is; it must name this session. */
   capture?: string;
+  /** With `open`: names of filters to run, from those the program passed to `answer`. */
+  filter?: string[];
+  /** With `open`: every item whole, with no filter. */
+  raw?: true;
   /** Continue a long reply from this line, as its last line says. */
   from?: number;
   /** The version a reply stated. */
   at?: number;
+}
+
+export interface ReadBody { readonly text: string }
+
+/** One item of a turn, as a filter sees it. It cannot be edited: return a changed copy. */
+export interface ReadItem {
+  readonly id: string;
+  readonly kind: 'request' | 'response' | 'thinking' | 'toolCall' | 'change' | 'subagent' | 'internal' | 'gap' | 'usage';
+  /** When it was recorded. */
+  readonly at: string;
+  /** A tool call's tool, and how it ended: ok, error, recorded (it ran; its result says no more) or pending. */
+  readonly name?: string;
+  readonly status?: string;
+  /** A changed file. */
+  readonly path?: string;
+  /** The bodies, the only parts a filter may change: a reply's or thinking's text, a call's input
+   * and output, a change's patch. */
+  readonly text?: ReadBody;
+  readonly input?: ReadBody;
+  readonly output?: ReadBody;
+  readonly patch?: ReadBody;
+}
+
+/** Makes one kind of item cheaper to read. What it changes is labelled in the reply with `left`. */
+export interface ReadFilter {
+  /** Lowercase words joined by hyphens. */
+  readonly name: string;
+  applies(item: ReadItem): boolean;
+  /** The item to show instead, and what was left out, in words ("212 passing test lines"); an
+   * empty `left` shows the item as it was. */
+  filter(item: ReadItem, context: { items: readonly ReadItem[] }): { item: ReadItem; left: string };
+}
+
+/** The filters shipped with Wisdom, to pass to `answer`. */
+export const builtInFilters: readonly ReadFilter[] = BUILT_IN as readonly unknown[] as readonly ReadFilter[];
+
+export interface AnswerOptions {
+  /** The filters a request may name. None runs unless the request asks for it, and no other can:
+   * the library looks for none by itself. */
+  filters?: readonly ReadFilter[];
 }
 
 const stores = new WeakMap<OpenedSession, SessionStore>();
@@ -84,11 +130,28 @@ export function openSession(share: Uint8Array, options: OpenOptions = {}): Opene
 
 /** The text `wisdom glance <session>` or `wisdom open <position>` prints for it. Throws, with a
  * message to show as it is, for a request that is not valid or a position that is not there. */
-export async function answer(session: OpenedSession, request: ReadRequest): Promise<string> {
+export async function answer(session: OpenedSession, request: ReadRequest, options: AnswerOptions = {}): Promise<string> {
   const store = stores.get(session);
   if (!store) throw new Error(`Session ${session.name} is closed.`);
   const { capture, ...asked } = request;
   if (capture !== undefined && capture !== session.name && !names(session.id, capture)) throw new Error(`This is session ${session.name}, not "${capture}".`);
   for (const other of ['commit', 'search', 'file', 'since']) if (other in asked) throw new Error(`${other} is not a read of one session: send glance or open.`);
-  return ledger(store, { ...asked, capture: session.id }, [], undefined, { as: session.name, lines: [] });
+  return ledger(store, { ...asked, capture: session.id }, [], undefined, { as: session.name, lines: [] },
+    { filters: chosen(request.filter, options.filters ?? []), notes: [], asked: request.filter ?? [] });
+}
+
+/** The filters a request names, in its order, out of the ones the program allows. */
+function chosen(asked: unknown, allowed: readonly ReadFilter[]): Filter[] {
+  const byName = new Map<string, ReadFilter>();
+  for (const filter of allowed) {
+    if (!FILTER_NAME.test(filter?.name) || typeof filter.applies !== 'function' || typeof filter.filter !== 'function') throw new Error(`Not a filter: ${JSON.stringify(filter?.name)}. It needs a name (lowercase words joined by hyphens), applies and filter.`);
+    if (byName.has(filter.name)) throw new Error(`Two filters are named ${filter.name}.`);
+    byName.set(filter.name, filter);
+  }
+  if (!Array.isArray(asked)) return []; // None, or a mistake the read itself refuses.
+  return [...new Set(asked)].map(name => {
+    const filter = byName.get(name);
+    if (!filter) throw new Error(`No filter is named ${name} here. ${byName.size ? `There is: ${[...byName.keys()].join(', ')}.` : 'None is allowed.'}`);
+    return filter as unknown as Filter;
+  });
 }

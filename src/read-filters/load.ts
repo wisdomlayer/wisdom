@@ -14,9 +14,8 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { readPolicy, trusted } from '../team/gitrefs.js';
 import { FILTER_NAME, type Filter } from './types.js';
-import testFailures from './builtin/test-failures.js';
+import { BUILT_IN } from './builtin/index.js';
 
-export const BUILT_IN: readonly Filter[] = [testFailures];
 const ENTERPRISE = '@wisdomlayer/enterprise';
 
 export interface LoadedFilters {

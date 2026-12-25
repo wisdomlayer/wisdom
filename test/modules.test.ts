@@ -64,6 +64,6 @@ test('glance and open load neither the daemon, the MCP library nor what answers 
 });
 
 test('the library another program loads brings in no daemon, recording, setup or commands', () => {
-  const heavy = [...reaches('library.js')].filter(file => /^(cli|bin|read-command|service\/|record\/(?!workspace)|setup\/|share\/(?!sharefile))/.test(file)); // workspace: only for the names it leaves out
+  const heavy = [...reaches('library.js')].filter(file => /^(cli|bin|read-command|service\/|record\/(?!workspace)|setup\/|share\/(?!sharefile)|read-filters\/load)/.test(file)); // workspace: only for the names it leaves out
   assert.deepEqual(heavy, []);
 });

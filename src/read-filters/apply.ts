@@ -16,12 +16,20 @@ export interface Filtered {
   labels: Map<string, string[]>;
 }
 
+/** What a filter is given cannot be edited in place: that would change the reply with no label. The
+ * attempt fails, and says so, like any other mistake in a filter. */
+function fixed(item: Item): Item {
+  const copy = { ...item } as unknown as Record<string, unknown>;
+  for (const key of BODIES) if (isBody(copy[key])) copy[key] = Object.freeze({ ...copy[key] });
+  return Object.freeze(copy) as unknown as Item;
+}
+
 const isBody = (value: unknown): value is Body => !!value && typeof value === 'object' && typeof (value as Body).text === 'string';
 
 export function applyFilters(items: Item[], links: Link[], filters: Filter[]): Filtered {
   const bodies = new Map<string, Bodies>(), labels = new Map<string, string[]>();
   const label = (id: string, line: string) => labels.set(id, [...labels.get(id) ?? [], line]);
-  const current = items.map(item => ({ ...item })) as Item[];
+  const current = items.map(fixed);
   for (const filter of filters) {
     current.forEach((item, i) => {
       let result: { item: Item; left: string };
@@ -42,7 +50,7 @@ export function applyFilters(items: Item[], links: Link[], filters: Filter[]): F
           changed[key] = value;
         }
       }
-      current[i] = { ...item, ...changed } as Item;
+      current[i] = fixed({ ...item, ...changed } as Item);
       bodies.set(item.id, { ...bodies.get(item.id), ...changed });
       label(item.id, `filtered by ${filter.name}: ${result.left}`);
     });

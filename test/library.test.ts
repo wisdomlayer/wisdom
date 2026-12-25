@@ -13,7 +13,7 @@ import { startDaemon } from '../src/service/daemon.js';
 import { draftShare, writeShare } from '../src/share/share.js';
 import { SharedLibrary } from '../src/share/shared.js';
 import { ledger } from '../src/read/discovery.js';
-import { answer, openSession, type ReadRequest } from '../src/library.js';
+import { answer, builtInFilters, openSession, type ReadFilter, type ReadItem, type ReadRequest } from '../src/library.js';
 import { openSession as record, observeSession } from './session.js';
 
 /** Two recorded sessions, the first with a long turn, a failure, a subagent and native lines; shared
@@ -108,7 +108,7 @@ test('the library is what the package offers as /read, its types stand alone, an
   try {
     const bytes = fs.readFileSync(one);
     const offered = await import('@wisdomlayer/wisdom/read' as string) as typeof import('../src/library.js');
-    assert.deepEqual(Object.keys(offered).sort(), ['answer', 'openSession']);
+    assert.deepEqual(Object.keys(offered).sort(), ['answer', 'builtInFilters', 'openSession']);
     await assert.rejects(import('@wisdomlayer/wisdom/dist/src/storage/ledger.js' as string), /not defined by "exports"/);
     const types = fs.readFileSync(path.join(project, 'dist/src/library.d.ts'), 'utf8');
     assert.doesNotMatch(types, /from '\.|import\(/, 'only library.d.ts ships, so it may name no other file');
@@ -121,4 +121,49 @@ test('the library is what the package offers as /read, its types stand alone, an
     session.close();
     assert.deepEqual(written, []);
   } finally { Object.assign(fs, real); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('only the filters the program passes can run, only when asked for, and each says what it left out', async () => {
+  const { root, one } = await shares();
+  try {
+    const session = openSession(fs.readFileSync(one), { name: 'theirs' });
+    const calls = (item: ReadItem) => item.kind === 'toolCall' && !!item.output;
+    const short: ReadFilter = { name: 'short', applies: calls, filter: item => ({ item: { ...item, output: { text: item.output!.text.slice(0, 40) } }, left: 'all but 40 characters' }) };
+    const edits: ReadFilter = { name: 'edits', applies: calls, filter: item => { (item.output as { text: string }).text = 'edited'; return { item, left: 'the rest' }; } };
+    const swaps: ReadFilter = { name: 'swaps', applies: calls, filter: item => { (item as { output: object }).output = { text: 'swapped' }; return { item, left: 'the rest' }; } };
+    const filters = [...builtInFilters, short, edits, swaps];
+    const whole = await answer(session, { open: 't1/c1' });
+
+    // Passing filters runs none of them.
+    assert.equal(await answer(session, { open: 't1/c1' }, { filters }), whole);
+    assert.equal(await answer(session, { open: 't1/c1', raw: true }, { filters }), whole);
+    const shortened = await answer(session, { open: 't1/c1', filter: ['short'] }, { filters });
+    assert.match(shortened, /^filters  short · open t1\/c1 --raw for every item whole$/m);
+    assert.match(shortened, /filtered by short: all but 40 characters · open t1\/c1 --raw for all/);
+    assert.doesNotMatch(shortened, /line 100 of/);
+
+    // Changing the item it was given is a failure that shows, never a silent change.
+    for (const name of ['edits', 'swaps']) {
+      const text = await answer(session, { open: 't1/c1', filter: [name] }, { filters });
+      assert.match(text, new RegExp(`filter ${name} failed: .*; showing it whole`));
+      assert.match(text, /line 100 of a long output/);
+      assert.doesNotMatch(text, /edited|swapped|filtered by/);
+    }
+
+    // The next page is read with the same filter.
+    const grows: ReadFilter = { name: 'grows', applies: calls, filter: item => ({ item: { ...item, output: { text: Array.from({ length: 2000 }, (_, i) => `row ${i} ${'x'.repeat(60)}`).join('\n') } }, left: 'nothing; longer' }) };
+    const first = await answer(session, { open: 't1/c1', filter: ['grows'] }, { filters: [grows] });
+    const next = JSON.parse(/continue: (\{.*\})/.exec(first)![1]!);
+    assert.deepEqual(next.filter, ['grows']);
+    assert.match(await answer(session, next, { filters: [grows] }), /row 1999/);
+
+    await assert.rejects(answer(session, { open: 't1', filter: ['test-failures'] }), /No filter is named test-failures here\. None is allowed\./);
+    await assert.rejects(answer(session, { open: 't1', filter: ['other'] }, { filters: builtInFilters }), /No filter is named other here\. There is: test-failures\./);
+    await assert.rejects(answer(session, { glance: true, filter: ['short'] }, { filters }), /filter and raw go with open/);
+    await assert.rejects(answer(session, { open: 't1', raw: true, filter: ['short'] }, { filters }), /Send either filter or raw/);
+    await assert.rejects(answer(session, { open: 't1', filter: 'short' as unknown as string[] }, { filters }), /Invalid ledger request/);
+    await assert.rejects(answer(session, { open: 't1' }, { filters: [short, short] }), /Two filters are named short/);
+    await assert.rejects(answer(session, { open: 't1' }, { filters: [{ ...short, name: 'Bad Name' }] }), /Not a filter: "Bad Name"/);
+    session.close();
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
