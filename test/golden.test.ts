@@ -18,6 +18,8 @@ import { startDaemon } from '../src/service/daemon.js';
 import { call } from '../src/service/client.js';
 import { prCheck } from '../src/team/team.js';
 import { readFile, recordRef } from '../src/team/gitrefs.js';
+import { draftShare, writeShare } from '../src/share/share.js';
+import { answer, openSession as openShared, type ReadRequest } from '../src/library.js';
 import { buildData } from '../src/visualizer/build.js';
 import { fixture, input } from './visualizer-fixture.js';
 import { openSession, observeSession } from './session.js';
@@ -135,6 +137,19 @@ test('golden: the ledger\'s default replies for one fixed session and its commit
     golden('open-call', await read({ capture: id, open: 't1/c2' }), roots, named);
     golden('open-turn-2', await read({ capture: id, open: 't2' }), roots, named);
     golden('glance-commit', await read({ glance: true, commit: sha }), roots, named);
+
+    // The same replies from the session's share file, through the library. A share numbers its own
+    // versions, and says it is a copy where a recording says how to resume it.
+    const shared = path.join(root, 'golden.wisdom-share');
+    writeShare(await draftShare(c, [id]), [], shared);
+    const session = openShared(fs.readFileSync(shared));
+    const version = / · version (\d+)/.exec(await read({ glance: true, capture: id }))![1];
+    const asRecorded = async (request: ReadRequest) => (await answer(session, request)).replace(/ · version \d+/, ` · version ${version}`);
+    golden('open-turn-1', await asRecorded({ open: 't1' }), roots, named);
+    golden('open-call', await asRecorded({ open: 't1/c2' }), roots, named);
+    golden('open-turn-2', await asRecorded({ open: 't2' }), roots, named);
+    golden('glance-session', (await asRecorded({ glance: true })).replace(/^shared copy from .*$/m, `resume with: claude --resume ${id} (in ${dir})`), roots, named);
+    session.close();
   } finally { await daemon.close(); fs.rmSync(root, { recursive: true, force: true }); }
 });
 

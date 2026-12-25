@@ -6,18 +6,15 @@ import { LedgerDatabase } from '../storage/database.js';
 import { ledger, prepareSearch } from '../read/discovery.js';
 import { Ledger, hash, writeJson } from '../storage/ledger.js';
 import type { ViewRequest } from '../core/schema.js';
-import { readShare, type ShareFile } from './share.js';
+import { checkShare, fillDatabase, readShare, type ShareFile } from './sharefile.js';
 import { stats } from '../read/stats.js';
 import type { CopyNote, Lookup, SessionStore, SharedInfo, SharedSession } from '../storage/store.js';
 import { view } from '../read/views.js';
 import { names } from '../read/names.js';
 import { recorderIn } from '../team/gitrefs.js';
 import { loadFilters } from '../read-filters/load.js';
-import { FolderFiles, SESSION_FILE } from '../storage/session-files.js';
+import { FolderFiles } from '../storage/session-files.js';
 
-// A shared file names its own sessions and files. Anything outside these shapes could write
-// outside the store's folder, so it is refused.
-const safeId = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 /** A copy's folder: 16 hex characters of its share file's hash (for a share, of the file with a mark, so
  * one never shares a folder with a fetched copy of the same file). */
 const SHARE_ID = /^[a-f0-9]{16}$/;
@@ -252,12 +249,7 @@ export class SharedLibrary {
     if (existing) return { store: existing, added: false, header: (JSON.parse(fs.readFileSync(path.join(existing.dataDir, 'info.json'), 'utf8')) as StoreInfo).header,
       sessions: existing.database.manifests().map(manifest => ({ captureId: manifest.captureId, harness: manifest.harness, state: 'here', share: byHand ? shareKey(shareId, manifest.captureId) : undefined })) };
     const share = readShare(file);
-    const ids = new Set(share.manifests.map(manifest => manifest.captureId));
-    for (const id of ids) if (!safeId.test(id)) throw new Error(`${file} names a session with an unsafe ID: ${JSON.stringify(id)}.`);
-    for (const { captureId, path: name } of share.files) {
-      if (!ids.has(captureId) || !SESSION_FILE.test(name)) throw new Error(`${file} holds a file Wisdom will not write: ${JSON.stringify(`${captureId}/${name}`)}.`);
-    }
-    if (share.records.some(({ captureId, record }) => !ids.has(captureId) || record.captureId !== captureId)) throw new Error(`${file} holds records for a session it does not describe.`);
+    checkShare(share, file);
 
     const own = byHand ? new Set(this.own()) : new Set<string>();
     const sessions: ImportedSession[] = share.manifests.map(manifest => ({ captureId: manifest.captureId, harness: manifest.harness, state: own.has(manifest.captureId) ? 'yours' : 'new' }));
@@ -270,12 +262,7 @@ export class SharedLibrary {
     fs.mkdirSync(building, { recursive: true });
     fs.writeFileSync(path.join(building, 'share.wisdom-share'), bytes);
     const database = new LedgerDatabase(path.join(building, 'ledger.sqlite'));
-    try {
-      database.sql.exec('BEGIN');
-      for (const manifest of share.manifests) if (kept.has(manifest.captureId)) database.saveManifest(manifest);
-      for (const { captureId, record } of share.records) if (kept.has(captureId)) database.insert(record);
-      database.sql.exec('COMMIT');
-    } finally { database.close(); }
+    try { fillDatabase(database, share, kept); } finally { database.close(); }
     for (const { captureId, path: name, encoding, content } of share.files) {
       if (!kept.has(captureId)) continue;
       new FolderFiles(path.join(building, captureId)).write(name, Buffer.from(content, encoding));

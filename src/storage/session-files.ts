@@ -19,6 +19,8 @@ export interface SessionFiles {
   /** Whether the session's files are there at all (records outlive a deleted folder). */
   exists(): boolean;
   has(file: string): boolean;
+  /** In bytes; undefined when there is no such file. */
+  size(file: string): number | undefined;
   /** A whole file; fails as reading a missing file does. */
   read(file: string): Buffer;
   /** `length` bytes from `offset` (a transcript line); bytes past the end read as zeros. */
@@ -94,6 +96,7 @@ export class FolderFiles implements SessionFiles {
 
   has(file: string): boolean { return fs.existsSync(this.at(file)); }
 
+  size(file: string): number | undefined { return fs.statSync(this.at(file), { throwIfNoEntry: false })?.size; }
 
   read(file: string): Buffer {
     return file.startsWith('payloads/') ? readKept(this.at(file)) : fs.readFileSync(this.at(file));
@@ -131,6 +134,7 @@ export class MemoryFiles implements SessionFiles {
   }
   exists(): boolean { return true; }
   has(file: string): boolean { return this.files.has(inside(file)); }
+  size(file: string): number | undefined { return this.files.get(inside(file))?.length; }
   read(file: string): Buffer {
     const bytes = this.files.get(inside(file));
     if (!bytes) throw Object.assign(new Error(`ENOENT: no such file, ${file}`), { code: 'ENOENT' });

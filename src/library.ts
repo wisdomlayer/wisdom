@@ -1,0 +1,94 @@
+/** `@wisdomlayer/wisdom/read`: another program reads a session from its share file, with the text
+ * `wisdom glance` and `wisdom open` print. The share file and what this file exports are the whole
+ * contract (docs/library.md): how Wisdom stores sessions stays private and may change. Nothing here
+ * writes to disk, starts the daemon or uses the network (test/modules.test.ts, test/library.test.ts). */
+import { ledger } from './read/discovery.js';
+import { names } from './read/names.js';
+import { checkShare, fillDatabase, parseShare } from './share/sharefile.js';
+import { LedgerDatabase } from './storage/database.js';
+import { Ledger } from './storage/ledger.js';
+import { MemoryFiles } from './storage/session-files.js';
+import type { SessionStore } from './storage/store.js';
+
+export interface OpenOptions {
+  /** What the replies call this session where they say how to go on reading: the name your program
+   * takes for it. Its session ID when left out. */
+  name?: string;
+  /** Which session, by its ID, when the file holds several. */
+  session?: string;
+}
+
+/** A session held in memory until `close()`. */
+export interface OpenedSession {
+  readonly name: string;
+  /** Its session ID, as recorded. */
+  readonly id: string;
+  /** The agent that ran it: claude-code, codex or pi. */
+  readonly harness: string;
+  /** Lets go of the memory. Reading it afterwards is an error; closing twice is not. */
+  close(): void;
+}
+
+/** Exactly one of `glance` and `open`, as in the `ledger` tool. */
+export interface ReadRequest {
+  /** The shape of the session, and one entry per turn. */
+  glance?: true;
+  /** A position from a glance: t3, t3/c2, a1, outside. */
+  open?: string;
+  /** Taken so a reply's own continue request can be sent back as it is; it must name this session. */
+  capture?: string;
+  /** Continue a long reply from this line, as its last line says. */
+  from?: number;
+  /** The version a reply stated. */
+  at?: number;
+}
+
+const stores = new WeakMap<OpenedSession, SessionStore>();
+
+/** Turns a share file's bytes into a session to read. This is the slow step, and it does not let
+ * other work in between: do it once, then answer many requests. Throws when the file is damaged,
+ * incomplete, of a format this version does not read, or not a share file. */
+export function openSession(share: Uint8Array, options: OpenOptions = {}): OpenedSession {
+  const what = options.name ?? 'The share file';
+  const file = parseShare(share, what);
+  checkShare(file, what);
+  const ids = file.manifests.map(m => m.captureId);
+  if (options.session === undefined && ids.length !== 1) throw new Error(`${what} holds ${ids.length} sessions; name one: ${ids.join(', ')}`);
+  const manifest = options.session === undefined ? file.manifests[0] : file.manifests.find(m => m.captureId === options.session);
+  if (!manifest) throw new Error(`${what} does not hold session ${options.session}.`);
+  const id = manifest.captureId;
+
+  const database = new LedgerDatabase(':memory:');
+  let found: Ledger;
+  try {
+    // Every session's records, so versions are numbered as an import of the same file numbers them.
+    fillDatabase(database, file, new Set(ids));
+    const files = new MemoryFiles();
+    for (const { captureId, path, encoding, content } of file.files) if (captureId === id) files.write(path, Buffer.from(content, encoding));
+    found = new Ledger('', manifest, database, false, files);
+  } catch (error) { database.close(); throw error; }
+  const { header } = file;
+  const store: SessionStore = {
+    dataDir: '', database,
+    get(wanted) { if (wanted !== id) throw new Error(`No shared session has the ID ${wanted}.`); return found; },
+    shared: { shareId: '', project: header.sessions.find(s => s.captureId === id)?.project ?? 'unknown', sharedAt: header.createdAt, importedAt: header.createdAt,
+      redactions: header.redactions.length, patchesEdited: header.patchesEdited.filter(p => p.captureId === id).map(p => p.path ?? '').filter(Boolean) },
+  };
+  const session: OpenedSession = {
+    name: options.name ?? id, id, harness: manifest.harness,
+    close() { if (stores.delete(session)) database.close(); },
+  };
+  stores.set(session, store);
+  return session;
+}
+
+/** The text `wisdom glance <session>` or `wisdom open <position>` prints for it. Throws, with a
+ * message to show as it is, for a request that is not valid or a position that is not there. */
+export async function answer(session: OpenedSession, request: ReadRequest): Promise<string> {
+  const store = stores.get(session);
+  if (!store) throw new Error(`Session ${session.name} is closed.`);
+  const { capture, ...asked } = request;
+  if (capture !== undefined && capture !== session.name && !names(session.id, capture)) throw new Error(`This is session ${session.name}, not "${capture}".`);
+  for (const other of ['commit', 'search', 'file', 'since']) if (other in asked) throw new Error(`${other} is not a read of one session: send glance or open.`);
+  return ledger(store, { ...asked, capture: session.id }, [], undefined, { as: session.name, lines: [] });
+}

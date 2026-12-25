@@ -62,3 +62,8 @@ test('glance and open load neither the daemon, the MCP library nor what answers 
   assert.deepEqual(heavy, []);
   assert.ok(![...reaches('cli.js')].includes('service/mcp.js'), 'only wisdom mcp loads the MCP library');
 });
+
+test('the library another program loads brings in no daemon, recording, setup or commands', () => {
+  const heavy = [...reaches('library.js')].filter(file => /^(cli|bin|read-command|service\/|record\/(?!workspace)|setup\/|share\/(?!sharefile))/.test(file)); // workspace: only for the names it leaves out
+  assert.deepEqual(heavy, []);
+});

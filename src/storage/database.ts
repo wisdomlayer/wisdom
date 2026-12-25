@@ -11,7 +11,7 @@ export class LedgerDatabase {
   readonly sql: DatabaseSync;
 
   constructor(readonly file: string) {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
+    if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
     this.sql = new DatabaseSync(file);
     // secure_delete: a deleted session's rows are overwritten with zeros, not left in free pages.
     this.sql.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON;');
