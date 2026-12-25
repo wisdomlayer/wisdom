@@ -166,9 +166,9 @@ What a name opens:
 - a share ID: that share;
 - a teammate's session ID: the copy `wisdom team fetch` brought for a commit, if there is one; otherwise the share made from it, or, when there are several, a list of them to pick from.
 
-To take a share out, `wisdom import --remove <share-id>` (or the session ID, when only one share holds it). When a file held several sessions, only that one goes. Your own recording is refused, and so is a session `wisdom team fetch` brought.
+To take a share out, `wisdom import --remove <share-id>` (or the session ID, when only one share holds it). When a file held several sessions, only that one goes. Your own recording is refused, and so is a session `wisdom team fetch` brought: [`wisdom team clean <branch|commit>`](team.md#commands) takes those behind finished work off this machine.
 
-Sessions that `wisdom team fetch` brought for commits are the team's: read-only evidence for those commits. They are not listed one by one: `glance` says how many there are, and you read them through their commits (`wisdom glance --commit <commit>`, `wisdom view commits`) or by ID. They are never cloned, handed off from, or removed by hand. A fetch replaces one with its newer version and deletes it when the team does. It never touches your shares: when the team deletes a session you hold a share of, `wisdom team fetch` says the share stays and how to remove it. A share may hold what a team push would have redacted, so it is left for you to decide.
+Sessions that `wisdom team fetch` brought for commits are the team's: read-only evidence for those commits. They are not listed one by one: `glance` says how many there are, and you read them through their commits (`wisdom glance --commit <commit>`, `wisdom view commits`) or by ID. They are never cloned or handed off from. `wisdom team clean <branch|commit>` takes them off this machine once the work is finished. A fetch replaces one with its newer version and deletes it when the team does. It never touches your shares: when the team deletes a session you hold a share of, `wisdom team fetch` says the share stays and how to remove it. A share may hold what a team push would have redacted, so it is left for you to decide.
 
 A teammate's session is known by who recorded it as well as by its ID (each machine's data folder has a random recorder ID). So if two machines recorded sessions under one ID (a transcript copied to another machine and resumed, say), they stay two sessions, each a commit's evidence only for its own recorder's commits. Read one by `<recorder>/<session-id>`; a plain ID that fits both lists them.
 
@@ -240,7 +240,7 @@ wisdom delete --all --preview           # list what would go, delete nothing
 
 - **Selectors narrow each other:** `--empty --before 2026-11-01` is empty sessions from before then. Sessions still recording are left out, and said. Named sessions and selectors do not mix.
 - **`--pushed`** asks the team's store (the git remote, or `--remote NAME`), not what this clone remembers: a session counts only when the store holds its latest version. One recorded on since its push, or never pushed, is left out and counted, so nothing is lost that the team does not have.
-- **Always listed first:** each session with its agent, turns, last activity and size, the linked sessions still recording, and what is refused (a session still recording; a share imported here, which `wisdom import --remove` takes out; a teammate's fetched session, which goes when the team deletes it).
+- **Always listed first:** each session with its agent, turns, last activity and size, the linked sessions still recording, and what is refused (a session still recording; a share imported here, which `wisdom import --remove` takes out; a teammate's fetched session, which `wisdom team clean` takes off this machine).
 - **`--agent-copy`** also deletes a connected session's own copy in your agent's folder, as Usage's checkbox does; its resume goes with it.
 - **`--preview`** lists and deletes nothing.
 
@@ -251,7 +251,7 @@ Wisdom cannot tell whether a person or a coding agent runs a command, so who may
 - **`agents: manual`** (the default): only an answer typed at a terminal confirms. An agent, a script or CI is refused before anything changes, and given the command to run at a terminal. `--yes` is refused too.
 - **`agents: trusted`**: `--yes` also confirms, after the same list, so an agent can finish a delete you asked it for. Each such delete says `Confirmed with --yes, as agents: trusted in wisdom.yaml allows.`, so it stays in the agent's recorded session.
 
-This applies to `wisdom delete`, `wisdom disconnect --delete`, and [`wisdom team delete` and `wisdom team prune`](team.md#commands), which remove sessions from the team's store for everyone. `wisdom uninstall`, which covers every project on the machine, always asks a person. The setting guards against a well-meaning agent deleting by mistake; it is not a lock, since an agent with a shell can edit `wisdom.yaml` or remove files itself.
+This applies to `wisdom delete`, `wisdom disconnect --delete`, and [`wisdom team delete` and `wisdom team prune`](team.md#commands), which remove sessions from the team's store for everyone, and `wisdom team clean`, which removes teammates' copies here. `wisdom uninstall`, which covers every project on the machine, always asks a person. The setting guards against a well-meaning agent deleting by mistake; it is not a lock, since an agent with a shell can edit `wisdom.yaml` or remove files itself.
 
 ## Reading a session
 

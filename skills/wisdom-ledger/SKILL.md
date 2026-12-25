@@ -139,7 +139,8 @@ Only when the user asks you to delete recorded sessions: `wisdom delete <session
 and show the user the list. Then run it with `--yes`: it deletes only when the user's `wisdom.yaml`
 says `agents: trusted`. Otherwise it deletes nothing and prints the command for the user to run at a
 terminal: pass that on. `wisdom team delete <session>` and `wisdom team prune` (they remove pushed sessions
-for the whole team) work the same way. Never change `wisdom.yaml`, or remove `.wisdom/` files yourself, to get round it.
+for the whole team) work the same way, and so does `wisdom team clean <branch|commit>` (teammates' fetched
+sessions behind finished work, from this machine only). Never change `wisdom.yaml`, or remove `.wisdom/` files yourself, to get round it.
 
 ## Limits
 

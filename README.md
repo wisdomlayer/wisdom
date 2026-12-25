@@ -95,6 +95,7 @@ Details in [how recording works](docs/usage.md#how-recording-works).
 | `wisdom guide model on\|off` | Whether a model writes each commit's guide, instead of the plain one |
 | `wisdom guide <commit> [--model]` | Write one commit's guide now, plain or by a model; `--ignore "<session>: <reason>"` leaves a session out |
 | `wisdom team trust` | Read and allow the commands the team file runs on your machine |
+| `wisdom team clean <branch>` | Take the teammates' sessions behind finished work off this machine |
 | `wisdom team fetch` / `push` | Read teammates' sessions, or send now what your next `git push` would send |
 | `wisdom team delete <id>` | Remove a pushed session for everyone |
 | `wisdom commits deploy` | Set up Commits for the whole team, from your git remote, behind a GitHub sign-in (`wisdom view commits --team` prints its address) |

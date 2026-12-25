@@ -490,7 +490,9 @@ export async function fetchTeam(captures: SessionStore, library: SharedLibrary, 
   const imported: string[] = [], removed: string[] = [];
   const sharesKept: { session: string; share: string }[] = [];
   for (const [key, sha] of data.sessions.list('team')) {
-    if (key.startsWith(`${me}/`) || deleted.has(key) || imports[key]?.commit === sha) continue;
+    if (key.startsWith(`${me}/`) || deleted.has(key)) continue;
+    // Already here, unless its folder is gone (a removal cut short, or by hand): then it is read again.
+    if (imports[key]?.commit === sha && fs.existsSync(path.join(library.dir, imports[key].shareId))) continue;
     const bytes = data.sessions.file(sha, 'session.wisdom-share');
     if (!bytes) continue;
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'wisdom-fetch-'));
@@ -545,7 +547,7 @@ async function deleteKeys(project: string, remote: TeamRemote, keys: string[], w
  * and when it started and was last pushed (from its meta.json, when this clone can read it). */
 export interface TeamSession { key: string; mine: boolean; harness?: string; startedAt?: string; pushedAt?: string }
 
-function describeKeys(project: string, dataDir: string, keys: string[]): TeamSession[] {
+export function describeKeys(project: string, dataDir: string, keys: string[]): TeamSession[] {
   const me = recorderIn(dataDir);
   const sessions = commitData(project).sessions;
   return keys.map(key => {
