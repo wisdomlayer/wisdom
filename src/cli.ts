@@ -5,7 +5,8 @@ import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createInterface } from 'node:readline/promises';
-import { SEARCH_WAIT, call, connectionAt, ensureDaemon, startDetached } from './service/client.js';
+import { READ_OPTIONS, allowEarlyStop, checkHooks, projectData, read } from './read-command.js';
+import { call, connectionAt, ensureDaemon, startDetached } from './service/client.js';
 import { startDaemon } from './service/daemon.js';
 import type { Connection } from './service/contract.js';
 import { diagnose, formatChecks } from './setup/doctor.js';
@@ -27,11 +28,9 @@ import { prCheck } from './team/team.js';
 import { relink, setSync, syncOn } from './team/relink.js';
 import { oldPolicyNote, POLICY_FILE, policyCommands, readPolicy, trustCommands, trusted } from './team/gitrefs.js';
 import { guideCommit, installHooks, LOCAL_HOOKS, pushNotes, removeHooks, runGitHook } from './team/githooks.js';
-import { repairHooks } from './team/hookrepair.js';
 import { agentsToRecord, atTerminal, chooseTeam, markDisconnected, offerSync, terminalAsker, unattended, type SetupIO } from './setup/setup.js';
 import { modelOn, setModel } from './team/guides.js';
 import { problemSummary, writtenBy } from './team/plain.js';
-import { serveMcp } from './service/mcp.js';
 import { paintFor, paintHelp } from './core/style.js';
 import { welcome } from './setup/welcome.js';
 import { findDataDir, marker, movedFrom } from './core/paths.js';
@@ -42,7 +41,7 @@ import { launchPi, piCommand } from './harnesses/pi/launch.js';
 import { launchClaudeCode } from './harnesses/claude-code/launch.js';
 import { launchCodex } from './harnesses/codex/launch.js';
 import { resumeCommands, sessionPlace } from './harnesses/index.js';
-import { hookState, resolveCommand, settingsFile, staleHooks, type Command, type Launch, type Place } from './harnesses/launch.js';
+import { hookState, resolveCommand, settingsFile, type Command, type Launch, type Place } from './harnesses/launch.js';
 
 const help = `Wisdom records your coding agents' sessions, so you and your agents can read them.
 
@@ -215,7 +214,7 @@ async function main(): Promise<void> {
     delete: ['cwd', 'port', 'all', 'empty', 'before', 'pushed', 'preview', 'yes', 'agent-copy', 'remote'],
     share: ['cwd', 'port', 'out', 'redact', 'keep-secrets'], import: ['cwd', 'port', 'remove'], export: ['cwd', 'port', 'out', 'redact', 'keep-secrets'],
     clone: ['cwd', 'port', 'pi-entry', 'claude-bin', 'codex-bin', 'trust-all-hooks'],
-    glance: ['cwd', 'commit', 'search', 'file', 'since', 'from', 'at'], open: ['cwd', 'capture', 'from', 'at', 'filter', 'raw'],
+    glance: Object.keys(READ_OPTIONS.glance), open: Object.keys(READ_OPTIONS.open),
     // check: `wisdom team check`'s earlier name, still run by the CI workflow of teams whose
     // file pins an earlier Wisdom (the reusable workflow calls one name for every version). Not in help.
     guide: ['cwd', 'model', 'ignore'], check: ['cwd', 'range', 'remote'], team: ['cwd', 'remote', 'range', 'commit-map', 'preview', 'yes'],
@@ -312,14 +311,8 @@ async function main(): Promise<void> {
   }
   if (command === 'team' && first === 'check') throw new Error('Use: wisdom team check --range <base>..<head>, in CI. A commit\'s guide is written and checked by itself after the commit.');
   if (command === 'team' && (values.range || values['commit-map'])) throw new Error('--range applies only to team check and team relink, --commit-map only to team relink');
-  const explicit = values.data ?? process.env.WISDOM_DATA_DIR;
-  const start = path.resolve(values.cwd ?? process.cwd());
-  const found = explicit ? path.resolve(explicit) : findDataDir(start);
-  if (!found) throw new Error(`${start} is not inside a Wisdom project. Run: wisdom connect`);
-  const dataDir = found;
-  // On this machine's list of Wisdom projects, for wisdom uninstall: a project set up before the
-  // list existed joins it here (policy 5.36). Not by doctor, which changes nothing.
-  if (command !== 'doctor') rememberProject(path.dirname(dataDir));
+  // Not remembered by doctor, which changes nothing.
+  const dataDir = projectData(values, command !== 'doctor');
   if (command === 'disconnect') {
     if (values.yes && !values.delete) throw new Error('--yes goes with --delete.');
     // Who may confirm is settled before anything changes, so a refused delete leaves the project
@@ -356,14 +349,8 @@ async function main(): Promise<void> {
     if (checks.some(check => check.level === 'problem')) process.exitCode = 1;
     return;
   }
-  const stale = command === 'disconnect' ? [] : staleHooks(dataDir);
-  if (stale.length) console.error(`Wisdom's hooks for ${stale.join(', ')} point to a Wisdom build that has moved, so they cannot run. Run: wisdom connect`);
-  // In a team repo, missing git hooks are put back by any command but the daemon and the MCP
-  // server, which run unattended and print nothing to a person (policy 5.31).
-  if (command !== 'mcp' && command !== 'daemon') {
-    const repaired = repairHooks(path.dirname(dataDir), dataDir);
-    if (repaired) console.error(repaired);
-  }
+  // The daemon and the MCP server run unattended and print nothing to a person, so they put no hook back.
+  checkHooks(dataDir, command !== 'mcp' && command !== 'daemon');
   if (command === 'daemon') {
     if (first === 'run') {
       // Hooks start the daemon too, so a broken wisdom.yaml means the defaults here, never no daemon.
@@ -412,18 +399,13 @@ async function main(): Promise<void> {
   if (command === 'import') { await importShare(first, dataDir, port, values.remove); return; }
   if (command === 'export') { process.exitCode = await exportMarkdown(first, values, dataDir, port); return; }
   if (command === 'clone') { process.exitCode = await clone(first, values, dataDir, port); return; }
-  if (command === 'mcp') { await serveMcp(await ensureDaemon(dataDir, port)); return; }
+  if (command === 'mcp') {
+    // Loaded only here: the MCP library takes longer to load than all the rest.
+    const { serveMcp } = await import('./service/mcp.js');
+    await serveMcp(await ensureDaemon(dataDir, port)); return;
+  }
   if (command === 'guide' || command === 'check' || command === 'team') { process.exitCode = await teamCommand(command, positionals.slice(1), values, dataDir); return; }
-  // glance and open: the same request an agent sends through MCP, printed as the same text.
-  const number = (flag: string, value?: string) => {
-    if (value !== undefined && !/^\d+$/.test(value)) throw new Error(`${flag} needs a whole number.`);
-    return value === undefined ? undefined : Number(value);
-  };
-  const reading = { from: number('--from', values.from), at: number('--at', values.at) };
-  if (command === 'open' && !first) throw new Error('Use: wisdom open POSITION --capture CAPTURE|latest');
-  const input = command === 'glance' ? { capture: first, glance: true, commit: values.commit, search: values.search, file: values.file, since: values.since, ...reading } : { capture: values.capture, open: first, filter: values.filter, raw: values.raw || undefined, ...reading };
-  // A search may build its index first: the first one after a start reads every session.
-  console.log((await call(await ensureDaemon(dataDir), '/ledger', input, values.search || values.file !== undefined ? SEARCH_WAIT : undefined)).text);
+  await read(command === 'open' ? 'open' : 'glance', first, values, dataDir);
 }
 
 /** What the running service is, in the same words whichever command asked. */
@@ -894,8 +876,7 @@ function runBackgroundHarness(specFile: string): Promise<void> {
   });
 }
 
-// A reader that stops early (`| head`, `| Select-Object -First`) is not a failure.
-process.stdout.on('error', (error: NodeJS.ErrnoException) => { if (error.code === 'EPIPE') process.exit(0); throw error; });
+allowEarlyStop();
 
 main().catch(error => { console.error(errorText(error)); process.exitCode = 1; });
 

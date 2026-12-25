@@ -56,3 +56,9 @@ test('the daemon\'s client and the hooks load neither the daemon nor its storage
     assert.deepEqual(heavy, [], entry);
   }
 });
+
+test('glance and open load neither the daemon, the MCP library nor what answers the read', () => {
+  const heavy = [...reaches('read-command.js')].filter(file => /^(cli|service\/(daemon|mcp)|read\/|record\/|setup\/|share\/)/.test(file));
+  assert.deepEqual(heavy, []);
+  assert.ok(![...reaches('cli.js')].includes('service/mcp.js'), 'only wisdom mcp loads the MCP library');
+});
