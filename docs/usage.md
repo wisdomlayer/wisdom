@@ -29,6 +29,7 @@
 | `wisdom doctor` | Check that everything is working. See [installation](installation.md#check-a-project). |
 | `wisdom daemon start\|run\|status\|stop` | Control the background service. `run` stays in the foreground. |
 | `wisdom mcp` | Serve the optional `ledger` tool over MCP. See [agents](agents.md). |
+| `wisdom <group> …` | Commands an add-on package adds, when one is installed; `wisdom --help` names the group. See [Commands from an add-on package](#commands-from-an-add-on-package). |
 
 Every command finds `.wisdom/` from the current folder upward, the way git finds `.git`. `--cwd DIR` starts looking from another folder, and `--data DIR` or `WISDOM_DATA_DIR` names the data folder directly. `--claude-bin`, `--codex-bin` and `--pi-entry` select other installations of a harness.
 
@@ -342,6 +343,22 @@ A kept record with agent work also shows a **guide** at the end, `guide · plain
 - **History before Wisdom.** Without a team file, main's commits from before the first one Wisdom recorded fold into one line: none of them can have a record. With `wisdom-team.yaml`, the line starts at team mode instead.
 
 It runs as its own process, started by the daemon like Usage, and reads the recordings the way any other reader does, so a build never holds up recording. Its build lives in `.wisdom/commits/`, and `--no-dashboard` or `daemon.dashboard: false` leaves it out too.
+
+## Commands from an add-on package
+
+An add-on package installed beside Wisdom may add one command group, `wisdom <name> …`. It exports:
+
+```js
+export const commands = {
+  name: 'box',                    // one lowercase word
+  about: 'Ask the box.',          // one line, for wisdom --help
+  run: async args => 0,           // every argument after the name, as typed; returns the exit code
+};
+```
+
+- **Its options are its own.** Wisdom reads nothing after the name, so the package answers `wisdom box --help` too. The name comes first: options such as `--cwd` go after it.
+- **It cannot replace a command.** Wisdom's own words come first, the names it used to have included.
+- **It is loaded only when needed:** for `wisdom --help`, and for a word that is no command of Wisdom's. One that cannot be loaded, or offers a name of Wisdom's own, is said there, and every other command works.
 
 ## The background service
 

@@ -209,6 +209,57 @@ test('team store from the add-on package: a real git push sends through it from 
   }
 });
 
+test('a command group from the add-on package: it gets its arguments as typed, never takes a word of Wisdom\'s, and a broken one says why', () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'wisdom-commands-package-')));
+  try {
+    const { bin, addOn } = globalInstall(root);
+    const index = path.join(addOn, 'index.js'), loaded = path.join(root, 'loaded');
+    const offer = (name: string) => fs.writeFileSync(index, `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(loaded)}, '');
+      export const commands = { name: '${name}', about: 'Ask the box.', run: async args => {
+        if (args[0] === 'fail') throw new Error('the box is closed');
+        console.log(JSON.stringify(args)); return args[0] === 'three' ? 3 : undefined; } };`);
+    const wisdom = (...args: string[]) => {
+      fs.rmSync(loaded, { force: true });
+      const { status, stdout, stderr } = spawnSync(process.execPath, [bin, ...args], { cwd: root, encoding: 'utf8', windowsHide: true, env: { ...process.env, NO_COLOR: '1' } });
+      return { status, stdout, stderr, loaded: fs.existsSync(loaded) };
+    };
+
+    offer('box');
+    const typed = ['open', 't1', '--nope', '--help', '--cwd', 'x', '--', '-y', 'two words'];
+    assert.deepEqual(wisdom('box', ...typed), { status: 0, stdout: `${JSON.stringify(typed)}\n`, stderr: '', loaded: true });
+    assert.equal(wisdom('box', 'glance').stdout, '["glance"]\n', 'a word of Wisdom\'s after the group is the group\'s');
+    assert.equal(wisdom('box', 'three').status, 3);
+    const failed = wisdom('box', 'fail');
+    assert.equal(failed.status, 1); assert.equal(failed.stderr, 'the box is closed\n');
+    assert.match(wisdom('--help').stdout, /\nAdded by a package\n  wisdom box                      Ask the box\.\n +Its commands: wisdom box --help\n\n<session>/);
+    assert.equal(wisdom('glnce').stderr, 'Unknown command: glnce. Run: wisdom --help\n');
+    for (const own of [['--version'], ['glance'], ['share'], ['track'], ['doctor']]) assert.equal(wisdom(...own).loaded, false, `wisdom ${own[0]} does not load the package`);
+
+    // A name of Wisdom's own, one now gone included.
+    for (const name of ['share', 'track']) {
+      const before = (offer('box'), wisdom(name).stderr);
+      offer(name);
+      assert.equal(wisdom(name).stderr, before);
+      assert.match(wisdom('--help').stdout, new RegExp(`cannot add wisdom ${name}: that name is Wisdom's own`));
+    }
+
+    // There, but broken: said, and Wisdom's own commands go on.
+    fs.writeFileSync(index, 'import "./gone.js";');
+    assert.match(wisdom('box').stderr, /^Unknown command: box\. Run: wisdom --help \(@wisdomlayer\/enterprise could not be loaded: /);
+    assert.equal(wisdom('--help').status, 0);
+    fs.writeFileSync(index, 'export const commands = { name: "Box" };');
+    assert.match(wisdom('box').stderr, /adds no command: its commands need a name/);
+
+    // One that adds no commands, and none installed: as if there were no such thing.
+    fs.writeFileSync(index, 'export const stores = {};');
+    const plain = wisdom('--help').stdout;
+    assert.doesNotMatch(plain, /Added by a package/);
+    fs.rmSync(addOn, { recursive: true });
+    assert.equal(wisdom('--help').stdout, plain);
+    assert.equal(wisdom('box').stderr, 'Unknown command: box. Run: wisdom --help\n');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test('team store: with no add-on package, git still answers and any other store is found missing', async () => {
   assert.equal((await teamRemote('.', { version: 1, repoId: 'x', store: 'git' })).name, 'origin');
   assert.deepEqual(await findStore('git'), { from: 'built in' });

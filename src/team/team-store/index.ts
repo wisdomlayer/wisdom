@@ -3,6 +3,7 @@
  * `stores` (core/version.ts) when the team file names one this process has not got:
  * a git hook, a team command and the CI check each run in their own process, so each looks there
  * itself (policy 11.11). `store: git` loads nothing. */
+import { loadAddOn } from '../../core/add-on.js';
 import { ADD_ON } from '../../core/version.js';
 import type { Policy } from '../gitrefs.js';
 import { commitData } from '../../commit-data/index.js';
@@ -37,12 +38,12 @@ type Offer = { stores: Map<string, StoreMaker> } | { error: string } | undefined
 let offered: Promise<Offer> | undefined;
 
 function addOn(): Promise<Offer> {
-  offered ??= import(ADD_ON).then(pkg => {
+  offered ??= loadAddOn().then(loaded => {
+    if (!loaded || 'error' in loaded) return loaded;
     const found = new Map<string, StoreMaker>();
-    for (const [name, make] of Object.entries<unknown>(pkg?.stores ?? {})) if (name !== 'git' && typeof make === 'function') found.set(name, make as StoreMaker);
+    for (const [name, make] of Object.entries<unknown>(loaded.pkg.stores ?? {})) if (name !== 'git' && typeof make === 'function') found.set(name, make as StoreMaker);
     return { stores: found };
-  }, (error: any) => error?.code === 'ERR_MODULE_NOT_FOUND' && String(error?.message ?? '').includes(ADD_ON)
-    ? undefined : { error: `${ADD_ON} could not be loaded: ${String(error?.message ?? error).split('\n')[0]}` });
+  });
   return offered;
 }
 

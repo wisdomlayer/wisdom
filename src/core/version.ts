@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 
-/** An optional package beside this one that can add team stores and read filters. */
+/** An optional package beside this one that can add team stores, read filters and one command
+ * group (add-on.ts). */
 export const ADD_ON = '@wisdomlayer/enterprise';
 
 /** This Wisdom's version, from its package.json. */
