@@ -31,7 +31,7 @@ export class SendFailed extends Error {
   constructor(readonly reason: string) { super(reason); this.name = 'SendFailed'; }
 }
 
-/** The store the team file names is not in this process: the enterprise package is not installed
+/** The store the team file names is not in this process: the add-on package is not installed
  * (`not-installed`), does not have that store (`not-offered`), or could not be loaded (`broken`).
  * Nothing was tried, so there is nothing to retry until it is there. */
 export class StoreMissing extends Error {

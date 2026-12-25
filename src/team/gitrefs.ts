@@ -226,7 +226,7 @@ export interface Policy {
    * only after `wisdom team trust` on that machine, by its exact content. */
   filters?: { on?: string[]; files?: string[] };
   /** Where the team's sessions, records and links live (team/team-store/). `git`, the default:
-   * hidden refs in `remote`. Another store needs the Wisdom enterprise package. */
+   * hidden refs in `remote`. Another store needs the add-on package. */
   store?: string;
 }
 

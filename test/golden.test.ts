@@ -1,4 +1,4 @@
-/** The safety net for the enterprise preparation (design policy 11.9, step 0; 11.10): the default
+/** The safety net for changes to storage and reading (design policy 11.10): the default
  * replies agents and CI read (glance, open, --commit, the PR check, the Commits data) for one fixed
  * scenario, compared byte for byte with the files in test/golden/. Code moving under them must not
  * change one byte. Only what differs between runs (temporary paths, clock times, random IDs) is

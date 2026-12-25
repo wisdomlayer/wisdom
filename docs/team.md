@@ -296,7 +296,7 @@ guides:
 | --- | --- | --- |
 | `repoId` | made when team mode starts | Names this repository's refs on the remote, so one session repository can serve several. |
 | `remote` | `origin` | Where sessions and records go. |
-| `store` | `git` | Where the team's sessions, records and links live. `git`: hidden refs in `remote`, as described here. Another store comes from the Wisdom enterprise package (`@wisdomlayer/enterprise`), installed globally beside Wisdom: every Wisdom process that needs it (the git hooks, team commands, the CI check) finds it there. Without it, the store is refused by name: a push still sends the code and says what is missing, and `wisdom doctor` shows it as a problem. `git` never loads the package and cannot be replaced by it. A store may also answer reads: see [reading a session that is not here](#reading-a-session-that-is-not-here). |
+| `store` | `git` | Where the team's sessions, records and links live. `git`: hidden refs in `remote`, as described here. Another store comes from an add-on package (`@wisdomlayer/enterprise`), installed globally beside Wisdom: every Wisdom process that needs it (the git hooks, team commands, the CI check) finds it there. Without it, the store is refused by name: a push still sends the code and says what is missing, and `wisdom doctor` shows it as a problem. `git` never loads the package and cannot be replaced by it. A store may also answer reads: see [reading a session that is not here](#reading-a-session-that-is-not-here). |
 | `identity` | `true` | Each pushed session names its recorder's git name and email, labelled "git config": git does not verify it. |
 | `requireGuides` | `true` | The CI check fails a commit with agent work and no guide. A guide that failed its check fails either way. |
 | `retentionDays` | none | `wisdom team prune` removes pushed sessions older than this. |
@@ -534,10 +534,10 @@ reuses the turns of sessions unchanged since the last one (kept in the Actions c
 ### Limits
 
 - **GitHub and Vercel only, for now.** The site is written for Vercel by a small adapter; other
-  hosts would be others. Hosting the dashboard for you is part of the enterprise offering.
+  hosts would be others.
 - **Size.** Everything the remote holds is read up front, so every click is quick. A Vercel
-  function holds at most 250 MB: a build with more stops and says so. Faster, separate session
-  storage is part of the enterprise offering; meanwhile `wisdom team prune` brings it down.
+  function holds at most 250 MB: a build with more stops and says so; `wisdom team prune`
+  brings it down.
 - **Not yet tried end to end on GitHub and Vercel.** Each part was checked live on its own (pushes
   of Wisdom's refs start no workflow, the app made from a manifest, Vercel keeping the data inside
   the function), and the whole flow is tested with stand-ins; the full run waits for the first

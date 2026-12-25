@@ -9,10 +9,10 @@ import { hookCommand, hookState, resolveCommand, skillState, type Command, type 
 import { hookEvents, inspectHooks, requireTrustedHooks } from '../harnesses/codex/launch.js';
 import { piCommand } from '../harnesses/pi/launch.js';
 import { gitText, oldPolicyNote, POLICY_FILE, policyCommands, readPolicy, trusted, type Policy } from '../team/gitrefs.js';
-import { ENTERPRISE, findStore } from '../team/team-store/index.js';
+import { findStore } from '../team/team-store/index.js';
 import { hookLoss, hookStates } from '../team/hookfiles.js';
 import { plain, type Paint } from '../core/style.js';
-import { wisdomVersion } from '../core/version.js';
+import { ADD_ON, wisdomVersion } from '../core/version.js';
 
 export type Level = 'ok' | 'note' | 'problem';
 export interface Check { level: Level; name: string; detail: string; fix?: string }
@@ -105,13 +105,13 @@ async function teamChecks(project: string, dataDir: string, settings: ReturnType
   checks.push(waiting.length
     ? { level: 'problem', name: 'Team', detail: `${POLICY_FILE} runs ${waiting.map(command => `\`${command}\``).join(' and ')} here, not trusted yet, so ${policy.check && waiting.includes(policy.check) ? 'your sessions are not pushed' : 'your guides are not written'} until you read and trust ${waiting.length === 1 ? 'it' : 'them'}`, fix: 'wisdom team trust' }
     : { level: 'ok', name: 'Team', detail: `team mode, ${POLICY_FILE} reads correctly${policyCommands(policy).length ? ', its commands are trusted here' : ''}` });
-  // A store other than git comes from the enterprise package; say whether it is here (policy 11.11).
+  // A store other than git comes from the add-on package; say whether it is here (policy 11.11).
   if (policy.store && policy.store !== 'git') {
     const found = await findStore(policy.store);
     const until = { 'not-installed': 'Until it is installed', 'not-offered': 'Until the package has that store or the team file names another', broken: 'Until it loads' };
     checks.push('missing' in found
       ? { level: 'problem', name: 'Team', detail: `${found.missing.message} ${until[found.missing.why]}, nothing reaches the team.`,
-        fix: found.missing.why === 'not-offered' ? `npm install -g ${ENTERPRISE}@latest, or edit ${POLICY_FILE}` : `npm install -g ${ENTERPRISE}` }
+        fix: found.missing.why === 'not-offered' ? `npm install -g ${ADD_ON}@latest, or edit ${POLICY_FILE}` : `npm install -g ${ADD_ON}` }
       : { level: 'ok', name: 'Team', detail: `the team's data goes to store: ${policy.store}, from ${found.from}` });
   }
   checks.push(...gitHooksCheck(project, dataDir));
