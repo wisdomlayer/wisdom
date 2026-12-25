@@ -434,7 +434,7 @@ test('wisdom import --remove takes out one share, never a fetched session or you
     markFetched(receiver.data, { 'teammate/s-r': fetchInto(receiver.data, twoFile) });
     daemon = await startDaemon(receiver.data, 0);
     c = daemon.connection;
-    await assert.rejects(remove('s-r'), /s-r stays: it came with wisdom team fetch for a commit, and goes when the team deletes the session or a newer version replaces it\./);
+    await assert.rejects(remove('s-r'), /s-r stays: it came with wisdom team fetch for a commit, and goes when the team deletes the session, a newer version replaces it, or you clean up that work here: wisdom team clean/);
     // With the fetched copy here, a session ID still names its shares (live test 1.7).
     const [kept1] = await shareOf(await from.exportNow(['s-r']));
     const [kept2] = await shareOf(await from.exportNow(['s-r']));

@@ -76,7 +76,7 @@ async function choose(connection: Connection, ask: DeleteAsk): Promise<{ ids: st
       const found = await call(connection, '/resolve', { name });
       if (!found.captureId) throw new Error(`No recorded session matches ${name}: give its ID, or its first 8 characters or more. wisdom glance lists them.`);
       if (found.kind === 'share') throw new Error(`${name} is a share imported here, not your recording: wisdom import --remove ${found.captureId} takes it out.`);
-      if (found.kind === 'fetched') throw new Error(`${name} is a teammate's session that wisdom team fetch brought: it goes when the team deletes it (wisdom team delete).`);
+      if (found.kind === 'fetched') throw new Error(`${name} is a teammate's session that wisdom team fetch brought. To take the copies behind finished work off this machine: wisdom team clean <branch|commit>. To remove it for the whole team: wisdom team delete.`);
       if (!ids.includes(found.captureId)) ids.push(found.captureId);
     }
     return { ids, skipped: [], sessions };
@@ -110,7 +110,7 @@ async function plans(connection: Connection, ids: string[]): Promise<(Plan | Ref
 }
 
 /** Who may confirm a deletion (policy 3.7), for every command that deletes: `wisdom delete`,
- * `wisdom team delete` and `wisdom team prune`. The list is already shown. `--yes` counts only
+ * `wisdom team delete`, `wisdom team prune` and `wisdom team clean`. The list is already shown. `--yes` counts only
  * with `agents: trusted`; otherwise only an answer typed at a terminal does. `refused`: no one
  * could confirm, and `command` was printed for a person to run. */
 export async function confirmDeletion(io: SetupIO, ask: { trusted: boolean; yes?: boolean; question: string; command: string }): Promise<'yes' | 'no' | 'refused'> {

@@ -14,6 +14,7 @@ import { writeJson } from '../storage/ledger.js';
 import { startDashboard } from './dashboard.js';
 import { startCommits } from './commits.js';
 import { CommitWatcher } from '../team/watch.js';
+import { cleanTeam } from '../team/clean.js';
 import { deleteTeamSession, fetchTeam, prune, pruneList, push, pushedSessions } from '../team/team.js';
 
 /** Bumped when the daemon's contract changes (capture opening or reading). A daemon
@@ -176,7 +177,7 @@ export async function startDaemon(dataDir: string, port = 7434, options: { dashb
         send(200, { captureId, harness, workspaceRoot, source }); return;
       }
       if (url.pathname === '/team') {
-        const { action, remote, session, sessions, preview } = (input ?? {}) as { action?: string; remote?: string; session?: string; sessions?: unknown; preview?: boolean };
+        const { action, remote, session, work, sessions, preview } = (input ?? {}) as { action?: string; remote?: string; session?: string; work?: string; sessions?: unknown; preview?: boolean };
         // Reads only: what the team's store holds of these sessions (wisdom delete --pushed).
         if (action === 'pushed') {
           if (!Array.isArray(sessions) || !sessions.every(id => typeof id === 'string')) throw new Error('pushed needs sessions: a list of session IDs.');
@@ -185,6 +186,13 @@ export async function startDaemon(dataDir: string, port = 7434, options: { dashb
         watcher.poll(true);
         if (action === 'push') { send(200, await push(captures, dataDir, remote)); return; }
         if (action === 'fetch') { const result = await fetchTeam(captures, library, dataDir, remote); forgetSearched(); send(200, result); return; }
+        // This machine's copies only; removes no more than the `sessions` its preview listed.
+        if (action === 'clean' && work) {
+          if (preview !== true && (!Array.isArray(sessions) || !sessions.every(key => typeof key === 'string'))) throw new Error('clean needs sessions: the keys its preview listed.');
+          const result = await cleanTeam(captures, library, dataDir, work, { remote, ...(preview === true ? { preview } : { only: sessions as string[] }) });
+          if (preview !== true) forgetSearched();
+          send(200, result); return;
+        }
         // preview: what would go, nothing removed. A prune removes only the `sessions` it was shown.
         if (action === 'delete' && session) { const found = await deleteTeamSession(captures, dataDir, session, remote, preview === true); send(200, { key: found.key, session: found }); return; }
         if (action === 'prune' && preview === true) { send(200, { sessions: await pruneList(captures, dataDir, remote) }); return; }
@@ -192,7 +200,7 @@ export async function startDaemon(dataDir: string, port = 7434, options: { dashb
           if (!Array.isArray(sessions) || !sessions.every(key => typeof key === 'string')) throw new Error('prune needs sessions: the keys its preview listed.');
           send(200, { removed: await prune(captures, remote, Date.now(), { only: sessions }) }); return;
         }
-        throw new Error('Use action push, fetch, delete (with session) or prune.');
+        throw new Error('Use action push, fetch, clean (with work), delete (with session) or prune.');
       }
       if (url.pathname === '/delete') { const result = deleteSessions(captures, input); forgetSearched(); send(200, result); return; }
       if (url.pathname === '/storage') { send(200, captures.storage()); return; }

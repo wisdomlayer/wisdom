@@ -267,7 +267,7 @@ function ChangeCanvas({ change, commits, sessions, manifest, selected, onSelect 
                 <rect className="box" x={20} y={y - 6} width={164} height={26} rx={6} fill="var(--surface)" stroke="var(--line)" />
                 <text x={30} y={y + 11} className="id" style={{ fill: 'var(--ink)' }}>{short(s.id)}</text>
                 <text x={100} y={y + 11} style={{ fill: 'var(--muted)' }}>{s.person.slice(0, 8)}</text>
-                {r.missing && <text x={176} y={y + 11} textAnchor="end" style={{ fill: s.notFetched ? 'var(--muted)' : 'var(--bad)' }}>{s.notFetched ? 'not fetched' : 'missing'}</text>}
+                {r.missing && <text x={30} y={y + 32} style={{ fill: s.notFetched ? 'var(--muted)' : 'var(--bad)', fontSize: 11 }}>{s.notFetched ? 'not fetched' : 'missing'}</text>}
               </g>
               {r.snips.map(g => {
                 const n = g.to - g.from + 1, shown = n <= MAX_BOXES ? Array.from({ length: n }, (_, k) => k) : [0, 1, 3, 4];
@@ -277,7 +277,7 @@ function ChangeCanvas({ change, commits, sessions, manifest, selected, onSelect 
                   <g key={g.from} className="turn snip" data-pick={`session:${s.key}#${g.from}-${g.to}`}>
                     <title>{`${short(s.id)} t${g.from}${n > 1 ? `–t${g.to}` : ''} · ${plural(n, 'turn')} · ${where}`}</title>
                     <rect className="frame" x={g.x - 5} y={y - 5} width={g.w + 6} height={CELL + 10} rx={5} fill={picked ? 'var(--surface)' : 'transparent'} stroke={picked ? 'var(--accent)' : 'transparent'} strokeWidth={1.5} />
-                    {shown.map((slot, k) => <rect key={slot} className={`tb ${!g.ends.length ? 'none' : k === shown.length - 1 ? 'point' : ''} ${r.missing ? 'held' : ''}`}
+                    {shown.map((slot, k) => <rect key={slot} className={`tb ${!g.ends.length ? 'none' : k === shown.length - 1 ? 'point' : ''} ${r.missing && !s.notFetched ? 'held' : ''}`}
                       x={g.x + slot * STEP} y={y} width={CELL} height={CELL} rx={3} />)}
                     {n > MAX_BOXES && <><text x={g.x + 2 * STEP + 2} y={y + 11} style={{ fill: 'var(--muted)' }}>⋯</text>
                       <text x={g.x} y={y + CELL + 15} style={{ fill: 'var(--faint)', fontSize: 11 }}>{n} turns</text></>}

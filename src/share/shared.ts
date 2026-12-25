@@ -196,7 +196,7 @@ export class SharedLibrary {
 
   /** `wisdom import --remove`: take out one share, named by its share ID, or by its session ID when
    * only one share holds that session. A fetched session is not this command's: it goes when the
-   * team deletes it, or a newer version replaces it (policy 5.41). */
+   * team deletes it, a newer version replaces it (policy 5.41), or `wisdom team clean` (5.42). */
   removeByHand(captures: SessionStore, ref: string): { share: string; captureId: string } {
     // A session ID names its shares here, whatever a read of it would open (the fetched copy first).
     const shares = this.sessions(captures.database.manifests().map(m => m.captureId)).filter(s => !s.fetched);
@@ -211,7 +211,7 @@ export class SharedLibrary {
     const named = this.name(captures, ref);
     if (!named) throw new Error(`No share matches "${ref}". wisdom glance lists them.`);
     if (named.kind === 'own') throw new Error(`${named.captureId} is recorded in this project, not imported: --remove takes out a share, never your own recording.`);
-    if (named.kind === 'fetched') throw new Error(`${named.name} stays: it came with wisdom team fetch for a commit, and goes when the team deletes the session or a newer version replaces it.`);
+    if (named.kind === 'fetched') throw new Error(`${named.name} stays: it came with wisdom team fetch for a commit, and goes when the team deletes the session, a newer version replaces it, or you clean up that work here: wisdom team clean <branch|commit>.`);
     this.dropSession(named.store as SharedStore, named.captureId);
     return { share: named.name, captureId: named.captureId };
   }
@@ -373,7 +373,7 @@ export class SharedLibrary {
  * what its continue requests send, so paging stays on it. */
 function copyNote(s: SharedSession): CopyNote {
   return s.fetched
-    ? { as: s.name, lines: [`fetched for a commit · the team's copy of ${s.recorder ? `recorder ${s.recorder.slice(0, 8)}'s` : 'a teammate\'s'} session, read-only: read through its commits; never cloned, handed off from or removed by hand`] }
+    ? { as: s.name, lines: [`fetched for a commit · the team's copy of ${s.recorder ? `recorder ${s.recorder.slice(0, 8)}'s` : 'a teammate\'s'} session, read-only: read through its commits; never cloned or handed off from`] }
     : { as: s.name, lines: [`share ${s.name} · session ${s.captureId} · yours: clone or hand off from it; remove it with wisdom import --remove ${s.name}`] };
 }
 
