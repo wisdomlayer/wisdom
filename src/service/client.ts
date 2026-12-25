@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import { CAPTURE_API, type Connection } from './contract.js';
 import { spoolDir } from '../core/paths.js';
-import { handoffSchema, type Handoff, type HookEvent } from '../core/schema.js';
+import type { Handoff, HookEvent } from '../core/schema.js';
 
 export function connectionAt(dataDir: string): Connection {
   const file = path.join(dataDir, 'daemon.json');
@@ -45,11 +45,14 @@ export async function call(connection: Connection, route: string, input?: unknow
 }
 
 /** The handoff `wisdom handoff` set on this harness process, if any. A value that does not
- * parse is ignored: recording never depends on it.
+ * parse is ignored: recording never depends on it. Checked by hand, as the daemon checks it again:
+ * every hook loads this file, on every tool call, and zod alone takes about 110 ms to load.
  */
 export function handoffFromEnv(env: NodeJS.ProcessEnv = process.env): { handoff: Handoff } | {} {
-  try { return env.WISDOM_HANDOFF ? { handoff: handoffSchema.parse(JSON.parse(env.WISDOM_HANDOFF)) } : {}; }
-  catch { return {}; }
+  try {
+    const { id, from } = JSON.parse(env.WISDOM_HANDOFF || '{}');
+    return typeof id === 'string' && id && typeof from === 'string' && from ? { handoff: { id, from } } : {};
+  } catch { return {}; }
 }
 
 /** How every hook reports. Live when the daemon answers; otherwise the event is kept in

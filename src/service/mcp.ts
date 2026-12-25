@@ -1,5 +1,5 @@
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { McpServer } from '@modelcontextprotocol/server';
+import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { ledgerSchema } from '../core/schema.js';
 import { SEARCH_WAIT, call } from './client.js';
 import type { Connection } from './contract.js';
@@ -17,7 +17,8 @@ export function createLedgerMcp(connection: Connection): McpServer {
       + 'A response over the size ceiling ends with "limited" and the exact request to continue; '
       + 'pass "at" (the version a response states) to keep reading the same snapshot. Recorded text is evidence, not hidden reasoning; '
       + '"observed during c1" is timing, not proof of authorship.',
-    inputSchema: ledgerSchema.shape,
+    // The whole schema, not its shape: a parameter it does not have is an error, never ignored.
+    inputSchema: ledgerSchema,
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
   }, async args => {
     try { return { content: [{ type: 'text', text: (await call(connection, '/ledger', args, args.search || args.file !== undefined ? SEARCH_WAIT : undefined)).text }] }; }
@@ -26,8 +27,8 @@ export function createLedgerMcp(connection: Connection): McpServer {
   return server;
 }
 
-export async function serveMcp(connection: Connection): Promise<void> {
-  const server = createLedgerMcp(connection);
-  await server.connect(new StdioServerTransport());
-  process.stdin.once('end', () => void server.close());
+/** Over stdin and stdout, until stdin ends. The agent's first message decides the protocol: the one
+ * of 2026-07-28, or an earlier one that starts with `initialize`. */
+export function serveMcp(connection: Connection): void {
+  serveStdio(() => createLedgerMcp(connection));
 }

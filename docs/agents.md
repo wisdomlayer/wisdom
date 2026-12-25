@@ -51,7 +51,7 @@ wisdom open t3 --capture <session> --at <version> --from 301 | head -n 300
 
 ## MCP (optional)
 
-Most agents don't need this. It's for an agent with no shell, or if you prefer a tool over a command. The server exposes one read-only tool, `ledger`, with five parameters: `capture`, `glance`, `open`, `from` and `at`. It returns the same text as the CLI, and it can't start a harness or edit code. Agents read with the skill, and Wisdom adds the tool to no session, not even one `handoff` or `clone` starts: a tool given to one run would be gone when you resume the session with the agent's own command. Add it as below if you want it; then every session of that agent has it, resumed ones too. (Before 0.7.0, sessions `handoff` and `clone` started got it, turned off by `mcp: false` in `wisdom.yaml`. That setting now does nothing, and `wisdom doctor` says so.)
+Most agents don't need this. It's for an agent with no shell, or if you prefer a tool over a command. The server exposes one read-only tool, `ledger`, which takes the parameters in [vocabulary](vocabulary.md). One it does not have is an error, never ignored. It works with agents on the MCP revision of 2026-07-28 and on the earlier ones. It returns the same text as the CLI, and it can't start a harness or edit code. Agents read with the skill, and Wisdom adds the tool to no session, not even one `handoff` or `clone` starts: a tool given to one run would be gone when you resume the session with the agent's own command. Add it as below if you want it; then every session of that agent has it, resumed ones too. (Before 0.7.0, sessions `handoff` and `clone` started got it, turned off by `mcp: false` in `wisdom.yaml`. That setting now does nothing, and `wisdom doctor` says so.)
 
 To add it to another agent:
 

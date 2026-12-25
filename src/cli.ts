@@ -426,7 +426,7 @@ async function main(): Promise<void> {
   if (command === 'mcp') {
     // Loaded only here: the MCP library takes longer to load than all the rest.
     const { serveMcp } = await import('./service/mcp.js');
-    await serveMcp(await ensureDaemon(dataDir, port)); return;
+    serveMcp(await ensureDaemon(dataDir, port)); return;
   }
   if (command === 'guide' || command === 'check' || command === 'team') { process.exitCode = await teamCommand(command, positionals.slice(1), values, dataDir); return; }
   await read(command === 'open' ? 'open' : 'glance', first, values, dataDir);
