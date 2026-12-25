@@ -66,9 +66,12 @@ function answer(captures: SessionStore, input: unknown, shared: SharedSession[],
   return request.glance ? glance(context, request.from) : open(context, request.open!, request.from, request.raw ? undefined : filters);
 }
 
+/** No session here goes by the name asked for: another place may be asked (team-store/ask.ts). */
+export class NoSession extends Error {}
+
 export function resolveCapture(captures: SessionStore, ref: string, version: number): Manifest {
   const manifests = captures.database.manifests();
-  if (!manifests.length) throw new Error('No sessions are recorded yet.');
+  if (!manifests.length) throw new NoSession('No sessions are recorded yet.');
   if (ref === 'latest') {
     // A session nobody prompted has nothing to read; it stays listed by a plain glance.
     const prompted = new Set(captures.database.sql.prepare(`SELECT DISTINCT capture_id AS id FROM records
@@ -78,7 +81,7 @@ export function resolveCapture(captures: SessionStore, ref: string, version: num
   }
   const named = nameOne(ref, manifests);
   if (named) return named;
-  throw new Error(`No session matches "${ref}". Glance without capture to list sessions.`);
+  throw new NoSession(`No session matches "${ref}". Glance without capture to list sessions.`);
 }
 
 // ---------- response assembly ----------

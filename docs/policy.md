@@ -112,7 +112,12 @@ Every harness is an adapter; none is central.
 - **Opt-in, per invocation or per project.** A flag or a project file; no hidden global
   state, no background change to other tools.
 - **Local and explicit.** Recordings are unredacted. Nothing leaves the machine unless a
-  person runs a command that says so.
+  person runs a command that says so. A read answers from this machine; one exception sends
+  a request, never a recording. When `glance` or `open` names a session that nothing here
+  matches, and `wisdom-team.yaml` names a team store that answers reads, that store is asked:
+  it gets the session's name as it was typed, the position, and the read's other options. The
+  reply's first line says it was read there. The git store answers no reads, so it is never
+  asked. `latest`, the plain list, `--search` and `--commit` never leave this machine.
 
 ## 4. Keeping changes reversible
 

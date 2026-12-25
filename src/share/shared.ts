@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { Captures } from '../record/captures.js';
 import { teamImportsFile } from '../core/paths.js';
 import { LedgerDatabase } from '../storage/database.js';
-import { ledger, prepareSearch } from '../read/discovery.js';
+import { ledger, NoSession, prepareSearch } from '../read/discovery.js';
 import { Ledger, hash, writeJson } from '../storage/ledger.js';
 import type { ViewRequest } from '../core/schema.js';
 import { checkShare, fillDatabase, readShare, type ShareFile } from './sharefile.js';
@@ -12,6 +12,8 @@ import type { CopyNote, Lookup, SessionStore, SharedInfo, SharedSession } from '
 import { view } from '../read/views.js';
 import { names } from '../read/names.js';
 import { recorderIn } from '../team/gitrefs.js';
+import { askStore } from '../team/team-store/ask.js';
+import type { StoreRead } from '../team/team-store/types.js';
 import { loadFilters } from '../read-filters/load.js';
 import { FolderFiles } from '../storage/session-files.js';
 
@@ -380,6 +382,7 @@ function choices(ref: string, what: string, found: NamedSession[]): string {
 
 /** A ledger read goes to whichever store holds the session: this project's own, a share, or a
  * fetched copy, by name (policy 5.41). `latest` and the plain session list belong to this project.
+ * A name nothing here goes by is asked of the team's store, when it answers reads (policy 11.15).
  */
 export async function readLedger(captures: Captures, library: SharedLibrary, input: unknown): Promise<string> {
   const ref = (input as { capture?: unknown })?.capture;
@@ -394,7 +397,24 @@ export async function readLedger(captures: Captures, library: SharedLibrary, inp
   // A search builds its index first, letting other requests in between sessions.
   const shared = library.sessions(captures.database.manifests().map(m => m.captureId));
   await prepareSearch(captures, request, shared);
-  return ledger(captures, request, shared, lookup, undefined, filters);
+  try { return ledger(captures, request, shared, lookup, undefined, filters); }
+  catch (error) {
+    if (named || typeof ref !== 'string' || ref === 'latest') throw error;
+    const absent = noSession(captures, input, error);
+    if (!absent) throw error;
+    return askStore(path.dirname(captures.dataDir), input as StoreRead, error as Error, absent.message);
+  }
+}
+
+/** That a valid request names no session here, when that is so. The version it is pinned to is left
+ * out: on a further page of the team store's reply it is the store's, not this machine's. */
+function noSession(captures: Captures, input: unknown, error: unknown): NoSession | undefined {
+  if (error instanceof NoSession) return error;
+  const at = (input as { at?: unknown }).at;
+  if (!Number.isSafeInteger(at) || (at as number) < 0) return undefined;
+  try { ledger(captures, { ...(input as object), at: undefined }, [], undefined, undefined, { filters: [], notes: [], asked: [] }); }
+  catch (again) { if (again instanceof NoSession) return again; }
+  return undefined;
 }
 
 /** A dashboard read, routed the same way. Exports stay with this project's own sessions. */

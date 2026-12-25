@@ -62,6 +62,7 @@ is not a record: a session's status and end time (`recording`, `closed`) and a c
 | `change  path · p3 · not made by a recorded tool call` | A change inside a turn with no tool running. |
 | `not recorded  …` | A recording gap or a recovery gap, as the recorder logged it. |
 | `unreadable  record …` | A stored body could not be read; the reason follows. |
+| `read from the team's store (NAME): this session is not on this machine` | The first line of each page of a reply that came from the [team's store](team.md#reading-a-session-that-is-not-here), not from a recording here. Its version is the store's. |
 | `filters  test-failures · open t3 --raw for every item whole` | Under an open's first line: the filters that ran on this reply. |
 | `filtered by test-failures: 212 passing test lines · open t3/c2 --raw for all` | Under an item a filter changed: what it left out, and the request that shows the item whole. |
 | `filter NAME did not run: …` / `filter NAME failed: …; showing it whole` | A filter that was not found, not trusted, or named twice, or that failed on this item: the read goes on with the item whole. |

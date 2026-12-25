@@ -222,6 +222,29 @@ and one session that made part of the commit must remain. Wisdom writes the sect
 never the model, with its own count beside the reason:
 
 ```text
+### Reading a session that is not here
+
+`wisdom glance <session>` and `wisdom open` answer from this machine: your own recordings, then
+shares and fetched sessions. With the git remote (the default store) that is all: a teammate's
+session not fetched is an error, and nothing is sent. `wisdom team fetch` brings it.
+
+Another store may answer such a read itself. When nothing here goes by the name you typed, Wisdom
+asks it, and the reply's first line says so:
+
+```text
+read from the team's store (NAME): this session is not on this machine
+```
+
+- **What is sent:** the request alone: the session's name as you typed it, the position, and the
+  read's other options (`--from`, `--at`, `--filter`, `--raw`). Never a recording, a path or
+  anything else about this machine. A mistyped name is sent too, since Wisdom cannot tell.
+- **What is kept:** nothing. The reply is printed, not stored; reading on asks again.
+- **Never sent:** `latest`, the plain list, `--search`, `--commit`, and any request with a mistake in it.
+- **When it cannot answer,** you get the usual error, then what the store said, or that it did not
+  answer within 20 seconds.
+
+The store decides who may read what. An agent reading through Wisdom asks the same way.
+
 ## Not read
 - ae4b9215 · worked on 1 of 13 pieces, 0 of them alone · "only re-ran tests and committed" (reason given with the command)
 ```
@@ -273,7 +296,7 @@ guides:
 | --- | --- | --- |
 | `repoId` | made when team mode starts | Names this repository's refs on the remote, so one session repository can serve several. |
 | `remote` | `origin` | Where sessions and records go. |
-| `store` | `git` | Where the team's sessions, records and links live. `git`: hidden refs in `remote`, as described here. Another store comes from the Wisdom enterprise package (`@wisdomlayer/enterprise`), installed globally beside Wisdom: every Wisdom process that needs it (the git hooks, team commands, the CI check) finds it there. Without it, the store is refused by name: a push still sends the code and says what is missing, and `wisdom doctor` shows it as a problem. `git` never loads the package and cannot be replaced by it. |
+| `store` | `git` | Where the team's sessions, records and links live. `git`: hidden refs in `remote`, as described here. Another store comes from the Wisdom enterprise package (`@wisdomlayer/enterprise`), installed globally beside Wisdom: every Wisdom process that needs it (the git hooks, team commands, the CI check) finds it there. Without it, the store is refused by name: a push still sends the code and says what is missing, and `wisdom doctor` shows it as a problem. `git` never loads the package and cannot be replaced by it. A store may also answer reads: see [reading a session that is not here](#reading-a-session-that-is-not-here). |
 | `identity` | `true` | Each pushed session names its recorder's git name and email, labelled "git config": git does not verify it. |
 | `requireGuides` | `true` | The CI check fails a commit with agent work and no guide. A guide that failed its check fails either way. |
 | `retentionDays` | none | `wisdom team prune` removes pushed sessions older than this. |
