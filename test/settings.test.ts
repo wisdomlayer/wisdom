@@ -37,7 +37,7 @@ test('a typo, a wrong value or broken YAML is refused by name, and unattended re
   const root = folder();
   try {
     write(root, 'version: 1\ndaemon:\n  dashbord: false\n');
-    assert.throws(() => readSettings(root), /daemon: Unrecognized key\(s\) in object: 'dashbord'/);
+    assert.throws(() => readSettings(root), /daemon: Unrecognized key: "dashbord"/);
     write(root, 'version: 1\ndaemon:\n  port: 80\n');
     assert.throws(() => readSettings(root), /daemon\.port/);
     write(root, 'version: 1\nguides:\n  model: "haiku; rm -rf ~"\n');
@@ -107,7 +107,9 @@ test('harnesses off, another installation and no skill each come from wisdom.yam
     assert(!fs.existsSync(skill(path.join(root, '.claude'))), 'skill: false takes Wisdom\'s skill out');
     assert(fs.existsSync(path.join(root, '.claude', 'skills', 'mine')), 'and leaves any other skill');
     write(root, 'version: 1\nskill: on\n');
-    assert.throws(() => readSettings(root), /skill: Expected boolean/);
+    assert.throws(() => readSettings(root), /skill: Invalid input: expected boolean/);
+    write(root, 'version: 1\nprices: { mine: { input: 1, output: 2 } }\n');
+    assert.throws(() => readSettings(root), /prices\.mine\.cached: missing$/);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 

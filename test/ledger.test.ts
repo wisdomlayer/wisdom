@@ -13,8 +13,7 @@ import { LedgerDatabase } from '../src/storage/database.js';
 import { scope } from '../src/record/workspace.js';
 import { createLedgerMcp } from '../src/service/mcp.js';
 import { CEILING } from '../src/read/discovery.js';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 
 function sandbox() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wisdom-test-'));
