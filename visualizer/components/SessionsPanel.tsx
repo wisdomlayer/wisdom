@@ -55,7 +55,7 @@ export function SessionItem({ s, open, opening, here, manifest }: { s: SessionSu
   const isHere = (sha: string) => !!here?.has(sha);
   return (
     <details className="sp" open={open} onToggle={e => setShown((e.target as HTMLDetailsElement).open)}>
-      <summary><span className={`bar ${missing ? 'held' : ''}`} />
+      <summary><span className={`bar ${missing && !s.notFetched ? 'held' : ''}`} />
         <span className="sp-title"><b>{s.title || s.id}</b><span className="sp-meta"><code>{short(s.id)}</code><span>{s.person}</span><span>{plural(s.turns, 'turn')}</span>
           {missing && (s.notFetched ? <span className="muted">not fetched</span> : <span className="t-bad">missing</span>)}</span></span>
         <span className="sp-meta tags">{s.commits.map(sha => <span key={sha} className={`tag ${isHere(sha) ? 'this' : ''}`}>{short(sha)}</span>)}

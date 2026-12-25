@@ -277,7 +277,7 @@ function ChangeCanvas({ change, commits, sessions, manifest, selected, onSelect 
                   <g key={g.from} className="turn snip" data-pick={`session:${s.key}#${g.from}-${g.to}`}>
                     <title>{`${short(s.id)} t${g.from}${n > 1 ? `–t${g.to}` : ''} · ${plural(n, 'turn')} · ${where}`}</title>
                     <rect className="frame" x={g.x - 5} y={y - 5} width={g.w + 6} height={CELL + 10} rx={5} fill={picked ? 'var(--surface)' : 'transparent'} stroke={picked ? 'var(--accent)' : 'transparent'} strokeWidth={1.5} />
-                    {shown.map((slot, k) => <rect key={slot} className={`tb ${!g.ends.length ? 'none' : k === shown.length - 1 ? 'point' : ''} ${r.missing ? 'held' : ''}`}
+                    {shown.map((slot, k) => <rect key={slot} className={`tb ${!g.ends.length ? 'none' : k === shown.length - 1 ? 'point' : ''} ${r.missing && !s.notFetched ? 'held' : ''}`}
                       x={g.x + slot * STEP} y={y} width={CELL} height={CELL} rx={3} />)}
                     {n > MAX_BOXES && <><text x={g.x + 2 * STEP + 2} y={y + 11} style={{ fill: 'var(--muted)' }}>⋯</text>
                       <text x={g.x} y={y + CELL + 15} style={{ fill: 'var(--faint)', fontSize: 11 }}>{n} turns</text></>}
