@@ -3,7 +3,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
-import { CAPTURE_API, type Connection } from './daemon.js';
+import { CAPTURE_API, type Connection } from './contract.js';
 import { spoolDir } from '../core/paths.js';
 import { handoffSchema, type Handoff, type HookEvent } from '../core/schema.js';
 

@@ -40,8 +40,8 @@ export class Ledger {
   /** Where every reader gets this session's files: payloads, transcript copy, subagents. */
   readonly files: SessionFiles;
 
-  constructor(readonly dir: string, public manifest: Manifest, readonly database: LedgerDatabase, create = false) {
-    this.files = new FolderFiles(dir);
+  constructor(readonly dir: string, public manifest: Manifest, readonly database: LedgerDatabase, create = false, files: SessionFiles = new FolderFiles(dir)) {
+    this.files = files;
     if (create) {
       fs.mkdirSync(path.join(dir, 'payloads'), { recursive: true });
       fs.writeFileSync(this.mirror, '', { flag: 'wx' });
@@ -52,8 +52,8 @@ export class Ledger {
       coalesce(json_extract(body,'$.sourceOffset'),0) + coalesce(json_extract(body,'$.sourceLength'),0)),0) AS n
       FROM records WHERE capture_id=?`).get(manifest.captureId)!;
     this.sourceOffset = Number(row.n);
-    const mirror = this.mirror;
-    if (fs.existsSync(mirror) && fs.statSync(mirror).size !== this.sourceOffset) {
+    const copied = this.files.size(TRANSCRIPT);
+    if (copied !== undefined && copied !== this.sourceOffset) {
       this.recoveryGaps.push('Native mirror byte count differs from indexed references; further mirroring stopped.');
       this.sourceStopped = true;
     }

@@ -5,7 +5,8 @@ import { projectOf, type CommitRecord } from './commits.js';
 import { describeKeys, policyOrThrow, sessionKey, teamIndex, type TeamSession } from './team.js';
 import { commitData } from '../commit-data/index.js';
 import { writeJson } from '../storage/ledger.js';
-import { teamImportsFile, type SharedLibrary } from '../share/shared.js';
+import { teamImportsFile } from '../core/paths.js';
+import type { SharedLibrary } from '../share/shared.js';
 import type { SessionStore } from '../storage/store.js';
 
 /** `wisdom team clean <branch|commit>` (policy 5.42): take the teammates' sessions behind finished

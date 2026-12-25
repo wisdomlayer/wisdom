@@ -3,18 +3,13 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { call } from '../service/client.js';
-import type { Connection } from '../service/daemon.js';
-import { wisdomVersion } from '../setup/doctor.js';
+import type { Connection } from '../service/contract.js';
+import { wisdomVersion } from '../core/version.js';
 import { hash } from '../storage/ledger.js';
 import type { LedgerRecord, Manifest } from '../core/schema.js';
 import { maskSecret, redactSecrets, scanSecrets } from './secrets.js';
 import { FolderFiles, TRANSCRIPT } from '../storage/session-files.js';
-
-/** A share file is gzipped JSON lines: a header, each session's manifest and records, its
- * evidence files, and an end line. Plain records, not a database, so it can be read without
- * Wisdom and checked before it is sent. Bump this when the layout changes.
- */
-export const SHARE_FORMAT = 1;
+import { SHARE_FORMAT } from './sharefile.js';
 
 export interface Exported { readVersion: number; manifest: Manifest; records: LedgerRecord[]; dir: string; files: string[]; nativeBytes: number }
 
@@ -188,36 +183,6 @@ export function writeShare(draft: ShareDraft, redact: Finding[], out: string): {
   fs.writeFileSync(out + '.tmp', bytes);
   fs.renameSync(out + '.tmp', out);
   return { file: out, bytes: bytes.length };
-}
-
-export interface ShareFile {
-  header: { format: number; wisdomVersion: string; createdAt: string; sessions: { captureId: string; harness: string; project: string }[];
-    redactions: { kind: string; places: string[] }[]; keptFindings: number; patchesEdited: { captureId: string; path?: string }[] };
-  manifests: Manifest[];
-  records: { captureId: string; record: LedgerRecord }[];
-  files: { captureId: string; path: string; encoding: 'utf8' | 'base64'; content: string }[];
-}
-
-/** Read a share file back, checking its format, every file's checksum, and that nothing
- * is missing from the end. Checksums catch damage, not deliberate edits.
- */
-export function readShare(file: string): ShareFile {
-  const lines = zlib.gunzipSync(fs.readFileSync(file)).toString('utf8').split('\n').filter(Boolean).map(line => JSON.parse(line));
-  const [header, ...rest] = lines;
-  if (header?.kind !== 'wisdom-share') throw new Error(`${file} is not a Wisdom share file.`);
-  if (header.format !== SHARE_FORMAT) throw new Error(`${file} uses share format ${header.format}; this Wisdom reads format ${SHARE_FORMAT}.`);
-  const end = rest.pop();
-  if (end?.kind !== 'end' || end.lines !== lines.length - 1) throw new Error(`${file} is incomplete.`);
-  const result: ShareFile = { header, manifests: [], records: [], files: [] };
-  for (const line of rest) {
-    if (line.kind === 'session') result.manifests.push(line.manifest);
-    else if (line.kind === 'record') result.records.push({ captureId: line.captureId, record: line.record });
-    else if (line.kind === 'file') {
-      if (hash(line.encoding === 'utf8' ? line.content : Buffer.from(line.content, 'base64')) !== line.sha256) throw new Error(`${file} is damaged: ${line.path} does not match its checksum.`);
-      result.files.push({ captureId: line.captureId, path: line.path, encoding: line.encoding, content: line.content });
-    }
-  }
-  return result;
 }
 
 export function formatFindings(findings: Finding[]): string {

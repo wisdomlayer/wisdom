@@ -1,4 +1,4 @@
-/** The safety net for the enterprise preparation (design policy 11.9, step 0; 11.10): the default
+/** The safety net for changes to storage and reading (design policy 11.10): the default
  * replies agents and CI read (glance, open, --commit, the PR check, the Commits data) for one fixed
  * scenario, compared byte for byte with the files in test/golden/. Code moving under them must not
  * change one byte. Only what differs between runs (temporary paths, clock times, random IDs) is
@@ -18,6 +18,8 @@ import { startDaemon } from '../src/service/daemon.js';
 import { call } from '../src/service/client.js';
 import { prCheck } from '../src/team/team.js';
 import { readFile, recordRef } from '../src/team/gitrefs.js';
+import { draftShare, writeShare } from '../src/share/share.js';
+import { answer, answerCommit, openSession as openShared, type ReadRequest } from '../src/library.js';
 import { buildData } from '../src/visualizer/build.js';
 import { fixture, input } from './visualizer-fixture.js';
 import { openSession, observeSession } from './session.js';
@@ -135,6 +137,26 @@ test('golden: the ledger\'s default replies for one fixed session and its commit
     golden('open-call', await read({ capture: id, open: 't1/c2' }), roots, named);
     golden('open-turn-2', await read({ capture: id, open: 't2' }), roots, named);
     golden('glance-commit', await read({ glance: true, commit: sha }), roots, named);
+
+    // The same replies from the session's share file, through the library. A share numbers its own
+    // versions, and says it is a copy where a recording says how to resume it.
+    const shared = path.join(root, 'golden.wisdom-share');
+    writeShare(await draftShare(c, [id]), [], shared);
+    const session = openShared(fs.readFileSync(shared));
+    const version = / · version (\d+)/.exec(await read({ glance: true, capture: id }))![1];
+    const asRecorded = async (request: ReadRequest) => (await answer(session, request)).replace(/ · version \d+/, ` · version ${version}`);
+    golden('open-turn-1', await asRecorded({ open: 't1' }), roots, named);
+    golden('open-call', await asRecorded({ open: 't1/c2' }), roots, named);
+    golden('open-turn-2', await asRecorded({ open: 't2' }), roots, named);
+    golden('glance-session', (await asRecorded({ glance: true })).replace(/^shared copy from .*$/m, `resume with: claude --resume ${id} (in ${dir})`), roots, named);
+
+    // And the commit, from its stored record alone, with no repository. It says so in its last lines,
+    // and leaves out the plain guide a project in local mode builds.
+    const record = readFile(dir, recordRef(sha), 'record.json');
+    const alone = await answerCommit({ glance: true, commit: sha }, { record: () => record, session: () => session });
+    const kept = fs.readFileSync(path.join(GOLDEN, 'glance-commit.txt'), 'utf8').split('\n\nguide · ')[0].replace(/ · version \d+/, '');
+    assert.equal(normalize(alone, roots, named).split('\n\nread from the record and links given')[0], kept);
+    session.close();
   } finally { await daemon.close(); fs.rmSync(root, { recursive: true, force: true }); }
 });
 

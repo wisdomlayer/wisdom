@@ -224,7 +224,7 @@ test('the Vercel site: the app public, the data only inside the gate, and the ad
   assert.ok(fs.existsSync(path.join(output, 'static', 'data', 'manifest.json')));
   assert.ok(!fs.existsSync(path.join(output, 'functions')));
   // Too much data for one function: a clear stop, nothing half written.
-  assert.throws(() => writeVercelSite(path.join(root, 'big'), { app, data, gate: { repo: 'acme/app' }, limit: 10 }), (error: unknown) => error instanceof TooBig && /enterprise/.test(error.message));
+  assert.throws(() => writeVercelSite(path.join(root, 'big'), { app, data, gate: { repo: 'acme/app' }, limit: 10 }), (error: unknown) => error instanceof TooBig && /team prune/.test(error.message));
   assert.ok(!fs.existsSync(path.join(root, 'big', '.vercel')));
 });
 

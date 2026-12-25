@@ -31,12 +31,15 @@ export class SendFailed extends Error {
   constructor(readonly reason: string) { super(reason); this.name = 'SendFailed'; }
 }
 
-/** The store the team file names is not in this process: the enterprise package is not installed
+/** The store the team file names is not in this process: the add-on package is not installed
  * (`not-installed`), does not have that store (`not-offered`), or could not be loaded (`broken`).
  * Nothing was tried, so there is nothing to retry until it is there. */
 export class StoreMissing extends Error {
   constructor(message: string, readonly why: 'not-installed' | 'not-offered' | 'broken') { super(message); this.name = 'StoreMissing'; }
 }
+
+/** One glance or open, exactly as it was asked: the session as typed, and the position. */
+export interface StoreRead { capture: string; glance?: true; open?: string; from?: number; at?: number; filter?: string[]; raw?: true }
 
 export interface TeamRemote {
   /** For messages: the remote's name (`origin`), or the store's. */
@@ -52,4 +55,8 @@ export interface TeamRemote {
   /** Put these versions in the team's store, and take those items out, in one go. Never
    * overwrites a version that does not build on the one there. Throws SendFailed. */
   send(put: Versioned[], remove?: TeamItem[]): Promise<void>;
+  /** Optional: answer a read of a session it holds, with the text `glance` or `open` prints. Asked
+   * only for a session no recording or copy on this machine matches. Undefined: none by that name
+   * this person may read. Throws, with a message to show, when it cannot answer. */
+  read?(request: StoreRead, signal: AbortSignal): Promise<string | undefined>;
 }

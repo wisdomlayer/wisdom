@@ -5,7 +5,7 @@
  * strategy; this is no plug-in point until a second one exists. */
 import type { SessionStore } from '../storage/store.js';
 import { positioner } from '../read/discovery.js';
-import { wisdomVersion } from '../setup/doctor.js';
+import { wisdomVersion } from '../core/version.js';
 import { historyTurns, toRecord, workFor, type CommitInfo, type CommitRecord, type Target } from '../team/commits.js';
 
 /** A commit's record, worked out from this store's recordings. `target` defaults to the

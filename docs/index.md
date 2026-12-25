@@ -12,6 +12,7 @@
 
 - [Agents](agents.md): the reading skill every harness gets, and the optional MCP tool.
 - [Vocabulary](vocabulary.md): every word and position a ledger reply can contain.
+- [Library](library.md): reading a session from another program, from its share file.
 
 ## Working on Wisdom
 

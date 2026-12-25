@@ -1,22 +1,22 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Captures } from '../record/captures.js';
+import { teamImportsFile } from '../core/paths.js';
 import { LedgerDatabase } from '../storage/database.js';
-import { ledger, prepareSearch } from '../read/discovery.js';
+import { ledger, NoSession, prepareSearch } from '../read/discovery.js';
 import { Ledger, hash, writeJson } from '../storage/ledger.js';
 import type { ViewRequest } from '../core/schema.js';
-import { readShare, type ShareFile } from './share.js';
+import { checkShare, fillDatabase, readShare, type ShareFile } from './sharefile.js';
 import { stats } from '../read/stats.js';
 import type { CopyNote, Lookup, SessionStore, SharedInfo, SharedSession } from '../storage/store.js';
 import { view } from '../read/views.js';
 import { names } from '../read/names.js';
 import { recorderIn } from '../team/gitrefs.js';
+import { askStore } from '../team/team-store/ask.js';
+import type { StoreRead } from '../team/team-store/types.js';
 import { loadFilters } from '../read-filters/load.js';
-import { FolderFiles, SESSION_FILE } from '../storage/session-files.js';
+import { FolderFiles } from '../storage/session-files.js';
 
-// A shared file names its own sessions and files. Anything outside these shapes could write
-// outside the store's folder, so it is refused.
-const safeId = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 /** A copy's folder: 16 hex characters of its share file's hash (for a share, of the file with a mark, so
  * one never shares a folder with a fetched copy of the same file). */
 const SHARE_ID = /^[a-f0-9]{16}$/;
@@ -73,9 +73,6 @@ export class SharedStore implements SessionStore {
 
   get ids(): string[] { return [...this.ledgers.keys()]; }
 }
-
-/** `wisdom team fetch` lists here, by teammate and session, which copies it brought. */
-export const teamImportsFile = (dataDir: string) => path.join(dataDir, 'team-imports.json');
 
 /** Every shared file imported into this project, kept in `.wisdom/shared/<folder>/`, in two worlds
  * (policy 5.41): copies a team fetch brought (listed in `team-imports.json` by recorder and session,
@@ -254,12 +251,7 @@ export class SharedLibrary {
     if (existing) return { store: existing, added: false, header: (JSON.parse(fs.readFileSync(path.join(existing.dataDir, 'info.json'), 'utf8')) as StoreInfo).header,
       sessions: existing.database.manifests().map(manifest => ({ captureId: manifest.captureId, harness: manifest.harness, state: 'here', share: byHand ? shareKey(shareId, manifest.captureId) : undefined })) };
     const share = readShare(file);
-    const ids = new Set(share.manifests.map(manifest => manifest.captureId));
-    for (const id of ids) if (!safeId.test(id)) throw new Error(`${file} names a session with an unsafe ID: ${JSON.stringify(id)}.`);
-    for (const { captureId, path: name } of share.files) {
-      if (!ids.has(captureId) || !SESSION_FILE.test(name)) throw new Error(`${file} holds a file Wisdom will not write: ${JSON.stringify(`${captureId}/${name}`)}.`);
-    }
-    if (share.records.some(({ captureId, record }) => !ids.has(captureId) || record.captureId !== captureId)) throw new Error(`${file} holds records for a session it does not describe.`);
+    checkShare(share, file);
 
     const own = byHand ? new Set(this.own()) : new Set<string>();
     const sessions: ImportedSession[] = share.manifests.map(manifest => ({ captureId: manifest.captureId, harness: manifest.harness, state: own.has(manifest.captureId) ? 'yours' : 'new' }));
@@ -272,12 +264,7 @@ export class SharedLibrary {
     fs.mkdirSync(building, { recursive: true });
     fs.writeFileSync(path.join(building, 'share.wisdom-share'), bytes);
     const database = new LedgerDatabase(path.join(building, 'ledger.sqlite'));
-    try {
-      database.sql.exec('BEGIN');
-      for (const manifest of share.manifests) if (kept.has(manifest.captureId)) database.saveManifest(manifest);
-      for (const { captureId, record } of share.records) if (kept.has(captureId)) database.insert(record);
-      database.sql.exec('COMMIT');
-    } finally { database.close(); }
+    try { fillDatabase(database, share, kept); } finally { database.close(); }
     for (const { captureId, path: name, encoding, content } of share.files) {
       if (!kept.has(captureId)) continue;
       new FolderFiles(path.join(building, captureId)).write(name, Buffer.from(content, encoding));
@@ -395,6 +382,7 @@ function choices(ref: string, what: string, found: NamedSession[]): string {
 
 /** A ledger read goes to whichever store holds the session: this project's own, a share, or a
  * fetched copy, by name (policy 5.41). `latest` and the plain session list belong to this project.
+ * A name nothing here goes by is asked of the team's store, when it answers reads (policy 11.15).
  */
 export async function readLedger(captures: Captures, library: SharedLibrary, input: unknown): Promise<string> {
   const ref = (input as { capture?: unknown })?.capture;
@@ -409,7 +397,24 @@ export async function readLedger(captures: Captures, library: SharedLibrary, inp
   // A search builds its index first, letting other requests in between sessions.
   const shared = library.sessions(captures.database.manifests().map(m => m.captureId));
   await prepareSearch(captures, request, shared);
-  return ledger(captures, request, shared, lookup, undefined, filters);
+  try { return ledger(captures, request, shared, lookup, undefined, filters); }
+  catch (error) {
+    if (named || typeof ref !== 'string' || ref === 'latest') throw error;
+    const absent = noSession(captures, input, error);
+    if (!absent) throw error;
+    return askStore(path.dirname(captures.dataDir), input as StoreRead, error as Error, absent.message);
+  }
+}
+
+/** That a valid request names no session here, when that is so. The version it is pinned to is left
+ * out: on a further page of the team store's reply it is the store's, not this machine's. */
+function noSession(captures: Captures, input: unknown, error: unknown): NoSession | undefined {
+  if (error instanceof NoSession) return error;
+  const at = (input as { at?: unknown }).at;
+  if (!Number.isSafeInteger(at) || (at as number) < 0) return undefined;
+  try { ledger(captures, { ...(input as object), at: undefined }, [], undefined, undefined, { filters: [], notes: [], asked: [] }); }
+  catch (again) { if (again instanceof NoSession) return again; }
+  return undefined;
 }
 
 /** A dashboard read, routed the same way. Exports stay with this project's own sessions. */

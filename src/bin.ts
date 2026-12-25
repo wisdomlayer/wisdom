@@ -6,5 +6,6 @@ if (major < 24) {
   console.error(`Wisdom needs Node.js 24 or newer. This is ${process.version}.`);
   process.exitCode = 1;
 } else {
-  await import('./cli.js');
+  const { quickRead } = await import('./read-command.js');
+  if (!await quickRead(process.argv.slice(2))) await import('./cli.js');
 }

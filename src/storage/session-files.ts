@@ -19,6 +19,8 @@ export interface SessionFiles {
   /** Whether the session's files are there at all (records outlive a deleted folder). */
   exists(): boolean;
   has(file: string): boolean;
+  /** In bytes; undefined when there is no such file. */
+  size(file: string): number | undefined;
   /** A whole file; fails as reading a missing file does. */
   read(file: string): Buffer;
   /** `length` bytes from `offset` (a transcript line); bytes past the end read as zeros. */
@@ -36,6 +38,54 @@ function inside(file: string): string {
   return file;
 }
 
+/** Payloads read lately, by their path. A big turn is hundreds of small files, and opening one costs
+ * some fifty times what asking for its size and time does, so each is opened once and then only
+ * asked after. A file that is gone or changed is never answered from here. */
+const PAYLOADS_KEPT = 32 * 1024 * 1024;
+const PAYLOAD_KEPT = 4 * 1024 * 1024;
+const payloads = new Map<string, { bytes: Buffer; time: number }>();
+let payloadBytes = 0;
+
+function dropPayload(file: string): void {
+  payloadBytes -= payloads.get(file)?.bytes.length ?? 0;
+  payloads.delete(file);
+}
+
+function readKept(file: string): Buffer {
+  const now = fs.statSync(file, { throwIfNoEntry: false });
+  const held = payloads.get(file);
+  dropPayload(file);
+  const bytes = held && now && held.time === now.mtimeMs && held.bytes.length === now.size ? held.bytes : fs.readFileSync(file);
+  // Kept only when it is the file that was asked after, whole. Newest last, so the oldest go first.
+  if (now && bytes.length === now.size && bytes.length <= PAYLOAD_KEPT) {
+    payloads.set(file, { bytes, time: now.mtimeMs });
+    payloadBytes += bytes.length;
+    for (const oldest of payloads.keys()) { if (payloadBytes <= PAYLOADS_KEPT) break; dropPayload(oldest); }
+  }
+  return bytes;
+}
+
+/** After a deletion: what it took out must not stay in memory either. */
+export function forgetPayloads(): void { payloads.clear(); payloadBytes = 0; }
+
+/** What the memory holds, for the tests. */
+export const keptPayloads = () => ({ files: [...payloads.keys()], bytes: payloadBytes, most: PAYLOADS_KEPT });
+
+let openFiles: Map<string, number> | undefined;
+
+/** Runs one read with each transcript it needs opened once, not once per line, and closed when the
+ * read ends. The read must not wait for anything (no promise): an open file blocks a deletion on Windows. */
+export function readingOnce<T>(read: () => T): T {
+  if (openFiles) return read();
+  openFiles = new Map();
+  try { return read(); }
+  finally {
+    const files = openFiles;
+    openFiles = undefined;
+    for (const fd of files.values()) fs.closeSync(fd);
+  }
+}
+
 /** A session's folder on this disk. */
 export class FolderFiles implements SessionFiles {
   constructor(readonly dir: string) {}
@@ -46,15 +96,21 @@ export class FolderFiles implements SessionFiles {
 
   has(file: string): boolean { return fs.existsSync(this.at(file)); }
 
-  read(file: string): Buffer { return fs.readFileSync(this.at(file)); }
+  size(file: string): number | undefined { return fs.statSync(this.at(file), { throwIfNoEntry: false })?.size; }
+
+  read(file: string): Buffer {
+    return file.startsWith('payloads/') ? readKept(this.at(file)) : fs.readFileSync(this.at(file));
+  }
 
   range(file: string, offset: number, length: number): Buffer {
-    const fd = fs.openSync(this.at(file), 'r');
+    const at = this.at(file);
+    const fd = openFiles?.get(at) ?? fs.openSync(at, 'r');
+    openFiles?.set(at, fd);
     try {
       const bytes = Buffer.alloc(length);
       fs.readSync(fd, bytes, 0, bytes.length, offset);
       return bytes;
-    } finally { fs.closeSync(fd); }
+    } finally { if (!openFiles) fs.closeSync(fd); }
   }
 
   subagents(): string[] {
@@ -78,6 +134,7 @@ export class MemoryFiles implements SessionFiles {
   }
   exists(): boolean { return true; }
   has(file: string): boolean { return this.files.has(inside(file)); }
+  size(file: string): number | undefined { return this.files.get(inside(file))?.length; }
   read(file: string): Buffer {
     const bytes = this.files.get(inside(file));
     if (!bytes) throw Object.assign(new Error(`ENOENT: no such file, ${file}`), { code: 'ENOENT' });

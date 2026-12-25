@@ -1,7 +1,7 @@
 /** Finding filters by name (policy 11.8), in the daemon only, before a read. Three places:
  *
  *   built in        src/read-filters/builtin/, shipped with Wisdom
- *   enterprise      the `filters` of @wisdomlayer/enterprise, when it is installed
+ *   the add-on      the `filters` of the add-on package (core/version.ts), when it is installed
  *   the company's   .wisdom/filters/<name>.mjs (this person's), or a file wisdom-team.yaml lists
  *                   under filters.files (the team's); the file's name is the filter's name
  *
@@ -12,12 +12,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { ADD_ON } from '../core/version.js';
 import { readPolicy, trusted } from '../team/gitrefs.js';
 import { FILTER_NAME, type Filter } from './types.js';
-import testFailures from './builtin/test-failures.js';
+import { BUILT_IN } from './builtin/index.js';
 
-export const BUILT_IN: readonly Filter[] = [testFailures];
-const ENTERPRISE = '@wisdomlayer/enterprise';
 
 export interface LoadedFilters {
   /** The filters to run, in order. */
@@ -40,12 +39,12 @@ function shaped(value: any, name: string, from: string): Filter {
   return filter;
 }
 
-async function enterprise(): Promise<Found[]> {
+async function addOn(): Promise<Found[]> {
   let pkg: any;
-  try { pkg = await import(ENTERPRISE); }
+  try { pkg = await import(ADD_ON); }
   catch (error: any) { if (error?.code === 'ERR_MODULE_NOT_FOUND') return []; throw error; }
   const list: Filter[] = Array.isArray(pkg.filters) ? pkg.filters : Object.values(pkg.filters ?? {});
-  return list.map(filter => ({ name: filter.name, from: ENTERPRISE, load: async () => filter }));
+  return list.map(filter => ({ name: filter.name, from: ADD_ON, load: async () => filter }));
 }
 
 /** A company file: read once, trusted by its content, run from that content. */
@@ -85,7 +84,7 @@ export async function loadFilters(asked: string[], dataDir: string, project: str
   if (!names.length) return { filters: [], notes, asked };
   const found: Found[] = [
     ...BUILT_IN.map(filter => ({ name: filter.name, from: 'built in', load: async () => filter })),
-    ...await enterprise().catch(error => { notes.push(`${ENTERPRISE} did not load: ${error instanceof Error ? error.message : error}`); return []; }),
+    ...await addOn().catch(error => { notes.push(`${ADD_ON} did not load: ${error instanceof Error ? error.message : error}`); return []; }),
     ...companyFiles(dataDir, project).map(({ file, label }) => companyFile(file, label, dataDir)),
   ];
   const filters: Filter[] = [];

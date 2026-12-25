@@ -2,6 +2,7 @@ import path from 'node:path';
 import { forRecord, type CopyNote, type Lookup, type SessionStore, type SharedInfo, type SharedSession } from '../storage/store.js';
 import { ledgerSchema, type LedgerRecord, type LedgerRequest, type Manifest } from '../core/schema.js';
 import { EvidenceReader, evidenceVersion } from '../storage/evidence.js';
+import { readingOnce } from '../storage/session-files.js';
 import { betterResult, conversation, type Change, type Subagent, type TurnItem } from './conversation.js';
 import { nameOne } from './names.js';
 import { SearchIndex, type KeptTurn, type SearchHit, type SearchQuery, type SearchSession, type SearchTurn } from './search.js';
@@ -14,7 +15,7 @@ import { applyFilters } from '../read-filters/apply.js';
 import type { LoadedFilters } from '../read-filters/load.js';
 import { gitText, patchId, readPolicy, recorderIn, refSafe } from '../team/gitrefs.js';
 import { commitData } from '../commit-data/index.js';
-import { addedTo, carriedRecords, followLinks, linkWords, readLink, type CommitLink } from '../team/links.js';
+import { addedTo, carriedRecords, followLinks, linkWords, readLink, type CommitLink, type Linked } from '../team/links.js';
 import { plainGuide, problemSummary, writtenBy } from '../team/plain.js';
 
 /** The agent-facing ledger. Two moves over one session: glance (its shape and one entry
@@ -35,6 +36,10 @@ type Context = { captures: SessionStore; version: number; manifest: Manifest; re
 export function ledger(captures: SessionStore, input: unknown, shared: SharedSession[] = [],
   stores: Lookup = id => captures.database.manifests().some(m => m.captureId === id) ? captures : undefined,
   copy?: CopyNote, filters?: LoadedFilters): string {
+  return readingOnce(() => answer(captures, input, shared, stores, copy, filters));
+}
+
+function answer(captures: SessionStore, input: unknown, shared: SharedSession[], stores: Lookup, copy?: CopyNote, filters?: LoadedFilters): string {
   const parsed = ledgerSchema.safeParse(input);
   if (!parsed.success) throw new Error(`Invalid ledger request. ${parsed.error.issues.map(i => `${i.path.join('.') || 'request'}: ${i.message}`).join('; ')}. `
     + 'Use { glance: true } to list sessions, { capture, glance: true } for one session, or { capture, open: "t1" }.');
@@ -61,9 +66,12 @@ export function ledger(captures: SessionStore, input: unknown, shared: SharedSes
   return request.glance ? glance(context, request.from) : open(context, request.open!, request.from, request.raw ? undefined : filters);
 }
 
+/** No session here goes by the name asked for: another place may be asked (team-store/ask.ts). */
+export class NoSession extends Error {}
+
 export function resolveCapture(captures: SessionStore, ref: string, version: number): Manifest {
   const manifests = captures.database.manifests();
-  if (!manifests.length) throw new Error('No sessions are recorded yet.');
+  if (!manifests.length) throw new NoSession('No sessions are recorded yet.');
   if (ref === 'latest') {
     // A session nobody prompted has nothing to read; it stays listed by a plain glance.
     const prompted = new Set(captures.database.sql.prepare(`SELECT DISTINCT capture_id AS id FROM records
@@ -73,7 +81,7 @@ export function resolveCapture(captures: SessionStore, ref: string, version: num
   }
   const named = nameOne(ref, manifests);
   if (named) return named;
-  throw new Error(`No session matches "${ref}". Glance without capture to list sessions.`);
+  throw new NoSession(`No session matches "${ref}". Glance without capture to list sessions.`);
 }
 
 // ---------- response assembly ----------
@@ -428,7 +436,7 @@ function searchSessions(sources: Source[], captures: SessionStore, version: numb
     const at = store === captures ? version : store.database.revision;
     const newest = (versions.get(store) ?? versions.set(store, store.database.sessionVersions(at)).get(store)!).get(captureId);
     return newest === undefined ? [] : [{ id, stamp: `${store.dataDir}/${captureId}@${newest}`,
-      turns: held => searchTurns({ captures: store, version: at, manifest: store.get(captureId).manifest, reader: new EvidenceReader(store) }, held) }];
+      turns: held => readingOnce(() => searchTurns({ captures: store, version: at, manifest: store.get(captureId).manifest, reader: new EvidenceReader(store) }, held)) }];
   });
 }
 
@@ -693,6 +701,39 @@ function committedHere(project: string, sha: string): boolean {
   } catch { return true; }
 }
 
+/** Who reads a commit record, and from where: what a missing session or another's name means. */
+export interface RecordReader {
+  recorder?: string; madeHere?: boolean; deleted?: Set<string>;
+  /** Set when another program handed over the sessions it has (library.ts): the name that opens one
+   * of them. A session it did not hand over is one not checked, not one that is gone. */
+  given?: (id: string, recorder?: string) => string | undefined;
+}
+
+/** All a commit's reply is written from. In a project git and Wisdom's refs answer it
+ * (`commitGlance`); the library's caller hands over the records and links it has. */
+export interface CommitFacts {
+  sha: string;
+  subject?: string;
+  record?: CommitRecord;
+  /** The commit's own link, and what its links lead to where its record does not explain it all. */
+  link?: CommitLink;
+  linked?: Linked[];
+  /** Records its message names, when no link leads to one. */
+  carried: CommitRecord[];
+  lookup: Lookup;
+  harnessOf?: (id: string) => string | undefined;
+  /** Local mode: a record with no stored guide shows the plain one. */
+  local: boolean;
+  reader: RecordReader;
+  /** Words after a link: whether the change was edited in the rewrite. */
+  changeNote(link: CommitLink): string;
+  /** The record worked out now, for a commit with none; or, where that cannot be done, what to say. */
+  otherwise(): CommitRecord | string[];
+  /** Which records these are the reply of: how a reader gets to another commit's, why one is not
+   * here, and a last line on what was not looked at. */
+  words: { another(sha: string): string; notHere: string; end?: string };
+}
+
 /** A commit, piece by piece, with the recorded steps that made each one: from the record kept
  * when the commit was made, or worked out now when there is none. */
 function commitGlance(captures: SessionStore, version: number, ref: string, from: number | undefined, stores: Lookup): string {
@@ -700,7 +741,6 @@ function commitGlance(captures: SessionStore, version: number, ref: string, from
   const commit = readCommit(project, ref);
   // A record worked out now names this project's own sessions only; a kept one's are found through it (renderRecord).
   const harnessOf = (id: string) => captures.database.manifests().find(m => m.captureId === id)?.harness;
-  const next = { glance: true as const, commit: commit.sha, at: version };
   const data = commitData(project);
   const keptText = data.records.text(commit.sha);
   const kept: CommitRecord | undefined = keptText ? JSON.parse(keptText) : undefined;
@@ -710,7 +750,6 @@ function commitGlance(captures: SessionStore, version: number, ref: string, from
   // Its own record ends the search only when it explains the whole commit: one built by a
   // teammate who rewrote it does not know the sessions the work was done in.
   const linked = kept && explainsAll(kept) ? undefined : followLinks(project, commit.sha);
-  const earlier = kept && linked ? addedTo(kept, linked) : linked ?? [];
   // Work brought in from other commits (a squash merge, a cherry-pick): the records its message
   // names through their Wisdom-Record lines, besides its own, when no link leads to a record.
   const carried = linked?.some(item => item.record) ? [] : carriedRecords(project, commit.sha, kept);
@@ -719,22 +758,39 @@ function commitGlance(captures: SessionStore, version: number, ref: string, from
   try { deleted = new Set((JSON.parse(data.deletions.read()?.toString('utf8') ?? '[]') as { key: string }[]).map(d => d.key)); }
   catch { deleted = new Set(); }
   const reader = { recorder, madeHere: committedHere(project, commit.sha), deleted };
-  const lines = kept ? renderRecord(kept, version, stores, harnessOf, !readPolicy(project), reader)
-    : linked?.length || carried.length ? [`commit ${commit.sha.slice(0, 12)} · ${commit.subject} · version ${version}`, 'no record of its own', `the commit's own diff: git show ${commit.sha.slice(0, 12)}`]
-    : renderRecord(attribute(captures, version, project, commit, { made: 'now' }), version, undefined, harnessOf, false, reader);
+  return commitReply({
+    sha: commit.sha, subject: commit.subject, record: kept, link, linked, carried, lookup: stores, harnessOf, local: !readPolicy(project), reader,
+    changeNote: from => changeNote(project, commit.sha, from),
+    otherwise: () => attribute(captures, version, project, commit, { made: 'now' }),
+    words: { another: sha => `wisdom glance --commit ${sha.slice(0, 12)}`, notHere: 'no record of this commit is here: not pushed, or made without Wisdom (wisdom team fetch)' },
+  }, version, from);
+}
+
+/** A commit's reply, from its facts alone. */
+export function commitReply(facts: CommitFacts, version: number | undefined, from: number | undefined): string {
+  const { sha, record: kept, link, linked, carried, lookup: stores, harnessOf, reader, words } = facts;
+  const earlier = kept && linked ? addedTo(kept, linked) : linked ?? [];
+  const lines: string[] = [];
+  if (kept) lines.push(...renderRecord(kept, version, stores, harnessOf, facts.local, reader));
+  else if (linked?.length || carried.length) {
+    lines.push([`commit ${sha.slice(0, 12)}`, facts.subject, version === undefined ? '' : `version ${version}`].filter(Boolean).join(' · '), 'no record of its own', `the commit's own diff: git show ${sha.slice(0, 12)}`);
+  } else {
+    const other = facts.otherwise();
+    lines.push(...(Array.isArray(other) ? other : renderRecord(other, version, undefined, harnessOf, false, reader)));
+  }
   // A link says where it came from; the records it leads to follow where its own leaves something
   // unexplained, else how to read them.
-  if (kept && link) lines.push('', `${linkWords(link)}, from ${link.from.map(sha => sha.slice(0, 12)).join(', ')}${changeNote(project, commit.sha, link)}`,
+  if (kept && link) lines.push('', `${linkWords(link)}, from ${link.from.map(sha => sha.slice(0, 12)).join(', ')}${facts.changeNote(link)}`,
     earlier.length ? 'its own record does not explain all of it; the records from before follow, as the work was then'
-    : `the record${link.from.length === 1 ? '' : 's'} from before: ${link.from.map(sha => `wisdom glance --commit ${sha.slice(0, 12)}`).join(' · ')}`);
+    : `the record${link.from.length === 1 ? '' : 's'} from before: ${link.from.map(words.another).join(' · ')}`);
   if (earlier.length) {
     const found = earlier.filter(item => item.record);
-    if (!kept) lines.push('', `${linkWords(link!)}: it came from ${plural(earlier.length, 'commit')}${changeNote(project, commit.sha, link!)}; ${found.length === earlier.length ? 'their records follow' : `${number(found.length)} of their records ${found.length === 1 ? 'is' : 'are'} here and follow${found.length === 1 ? 's' : ''}`}`);
+    if (!kept) lines.push('', `${linkWords(link!)}: it came from ${plural(earlier.length, 'commit')}${facts.changeNote(link!)}; ${found.length === earlier.length ? 'their records follow' : `${number(found.length)} of their records ${found.length === 1 ? 'is' : 'are'} here and follow${found.length === 1 ? 's' : ''}`}`);
     for (const item of earlier) {
       lines.push('', `── from: ${item.commit.slice(0, 12)}`);
       // A link of a link (amended, then squashed): each step says how.
       for (const step of item.via.slice(1)) lines.push(`through ${step.commit.slice(0, 12)}: ${linkWords(step)}`);
-      if (!item.record) { lines.push('no record of this commit is here: not pushed, or made without Wisdom (wisdom team fetch)'); continue; }
+      if (!item.record) { lines.push(words.notHere); continue; }
       if (item.record.commit.sha !== item.commit) { lines.push(`its record names another commit, ${item.record.commit.sha.slice(0, 12)}, so it is not shown`); continue; }
       lines.push(...renderRecord(item.record, undefined, stores, harnessOf, false, reader));
     }
@@ -743,7 +799,8 @@ function commitGlance(captures: SessionStore, version: number, ref: string, from
     lines.push('', `its message carries ${plural(carried.length, 'recorded commit')} through their Wisdom-Record lines (a squash merge, say); their records follow`);
     for (const found of carried) lines.push('', `── carried: ${found.commit.sha.slice(0, 12)}`, ...renderRecord(found, undefined, stores, harnessOf, false, reader));
   }
-  return respond(lines, from, next);
+  if (words.end) lines.push('', words.end);
+  return respond(lines, from, { glance: true, commit: sha, at: version });
 }
 
 /** For a link from one commit to one: whether the change is still the same (patch-id), from the
@@ -763,7 +820,7 @@ function changeNote(project: string, commit: string, link: CommitLink): string {
  * built now from the record and the requests it cites, never stored. */
 export function renderRecord(record: CommitRecord, version: number | undefined, lookup?: Lookup,
   harnessFallback: (id: string) => string | undefined = () => undefined, local = false,
-  reader: { recorder?: string; madeHere?: boolean; deleted?: Set<string> } = {}): string[] {
+  reader: RecordReader = {}): string[] {
   // Each session as the record names it, by its recorder: another's session under the same ID is never its evidence (policy 5.41).
   const stores = lookup && forRecord(lookup, record);
   const harnessOf = (id: string) => { try { return stores?.(id)?.get(id).manifest.harness ?? harnessFallback(id); } catch { return harnessFallback(id); } };
@@ -771,6 +828,7 @@ export function renderRecord(record: CommitRecord, version: number | undefined, 
   // would open another one here (your own, or another recorder's under the same ID; policy 5.41).
   const nameOf = (id: string) => {
     const recorder = record.sessions.find(s => s.id === id)?.recorder ?? record.recorder;
+    if (reader.given) return reader.given(id, recorder);
     const named = stores?.(id);
     // What the plain ID opens: your own session first, else the one session here with that ID.
     const plain = (reader.recorder ? lookup?.(id, reader.recorder) : undefined) ?? lookup?.(id);
@@ -786,7 +844,8 @@ export function renderRecord(record: CommitRecord, version: number | undefined, 
   // A machine with no recorder ID has made no record yet (making one makes the ID), so every
   // recorded session is a teammate's there.
   const teammates = new Set(record.sessions.filter(s => s.recorder && s.recorder !== reader.recorder && !reader.deleted?.has(`${s.recorder}/${refSafe(s.id)}`)).map(s => s.id));
-  const unfetched = (k: number) => states[k] === 'missing' && teammates.has(record.steps[k].session);
+  const notGiven = (k: number) => states[k] === 'missing' && !!reader.given;
+  const unfetched = (k: number) => states[k] === 'missing' && !reader.given && teammates.has(record.steps[k].session);
   const used = new Map<string, string[]>();
   const describe = (indexes: number[]): string => {
     const bySession = new Map<string, string[]>();
@@ -795,7 +854,7 @@ export function renderRecord(record: CommitRecord, version: number | undefined, 
       const seen = used.get(step.session) ?? used.set(step.session, []).get(step.session)!;
       if (!seen.includes(step.position)) seen.push(step.position);
       const notes = [step.attribution === 'observed-during-tool' ? '' : step.attribution === 'reported-by-harness' ? 'reported by the harness' : 'changed outside any recorded step',
-        states[k] === 'changed' ? 'changed since the commit' : unfetched(k) ? 'not fetched' : states[k] === 'missing' ? 'session not available' : ''].filter(Boolean);
+        states[k] === 'changed' ? 'changed since the commit' : unfetched(k) ? 'not fetched' : states[k] === 'missing' && !notGiven(k) ? 'session not available' : ''].filter(Boolean);
       const label = notes.length ? `${step.position} (${notes.join(', ')})` : step.position;
       const list = bySession.get(step.session) ?? bySession.set(step.session, []).get(step.session)!;
       if (!list.includes(label)) list.push(label);
@@ -827,7 +886,8 @@ export function renderRecord(record: CommitRecord, version: number | undefined, 
   }
   const pieces = full + partly + none;
   const changed = states.filter(s => s === 'changed').length;
-  const notFetched = states.filter((_, k) => unfetched(k)).length, missing = states.filter((s, k) => s === 'missing' && !unfetched(k)).length;
+  const notFetched = states.filter((_, k) => unfetched(k)).length, unchecked = states.filter((_, k) => notGiven(k)).length;
+  const missing = states.filter((s, k) => s === 'missing' && !unfetched(k) && !notGiven(k)).length;
   const lines = [
     `commit ${commit.sha.slice(0, 12)} · ${commit.subject} · committed ${minute(new Date(commit.committedAt).toISOString())}${version === undefined ? '' : ` · version ${version}`}`,
     `${commit.parent ? `parent ${commit.parent.slice(0, 12)}` : 'first commit'} · ${plural(record.files.length, 'file')} · ${[
@@ -836,7 +896,7 @@ export function renderRecord(record: CommitRecord, version: number | undefined, 
     record.made === 'now' ? (reader.madeHere === false ? 'worked out now from the recordings here; no record of this commit is here'
       : 'worked out now from the recordings; no record was kept when the commit was made')
       : `${record.made === 'later' ? `record kept later, ${minute(record.madeAt)}, because the job after the commit did not finish; it reads the recordings up to the commit's time`
-        : `record kept when the commit was made, ${minute(record.madeAt)}`}${changed ? ` · ${plural(changed, 'step')} changed since` : ''}${missing ? ` · ${plural(missing, 'step')} in sessions not available here` : ''}${notFetched ? ` · ${plural(notFetched, 'step')} in teammates' sessions not fetched here (wisdom team fetch brings them)` : ''}`,
+        : `record kept when the commit was made, ${minute(record.madeAt)}`}${changed ? ` · ${plural(changed, 'step')} changed since` : ''}${missing ? ` · ${plural(missing, 'step')} in sessions not available here` : ''}${notFetched ? ` · ${plural(notFetched, 'step')} in teammates' sessions not fetched here (wisdom team fetch brings them)` : ''}${unchecked ? ` · ${unchecked === states.length ? plural(unchecked, 'step') : `${number(unchecked)} of ${plural(states.length, 'step')}`} not checked: their sessions were not given` : ''}`,
     `the commit's own diff: git show ${commit.sha.slice(0, 12)}`,
     '', ...body,
   ];

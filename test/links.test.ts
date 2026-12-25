@@ -18,7 +18,7 @@ import { prCheck, pushLinks } from '../src/team/team.js';
 import { relink, setSync, syncOn, syncSpecs, workflowText, writeWorkflow, workflowFile } from '../src/team/relink.js';
 import { githubApi, repositoryFromUrl } from '../src/git-host/github.js';
 import { setModel } from '../src/team/guides.js';
-import { wisdomVersion } from '../src/setup/doctor.js';
+import { wisdomVersion } from '../src/core/version.js';
 import { startTeam, unattended } from '../src/setup/setup.js';
 import { observeSession, openSession } from './session.js';
 

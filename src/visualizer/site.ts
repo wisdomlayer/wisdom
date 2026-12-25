@@ -71,7 +71,7 @@ export function writeVercelSite(out: string, options: { app: string; data: strin
   const dataBytes = size(data);
   const limit = options.limit ?? FUNCTION_LIMIT;
   if (options.gate !== 'public' && dataBytes > limit) throw new TooBig(`This repository's Commits data is ${(dataBytes / 1048576).toFixed(0)} MB, more than one Vercel function can hold (${(limit / 1048576).toFixed(0)} MB). `
-    + 'Faster, separate storage for sessions is part of the enterprise offering; meanwhile, fewer or shorter sessions on the remote (wisdom team prune) bring it down.');
+    + 'Fewer or shorter sessions on the remote (wisdom team prune) bring it down.');
 
   const output = path.join(out, '.vercel', 'output');
   fs.rmSync(output, { recursive: true, force: true });

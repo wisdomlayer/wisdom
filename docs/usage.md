@@ -29,6 +29,7 @@
 | `wisdom doctor` | Check that everything is working. See [installation](installation.md#check-a-project). |
 | `wisdom daemon start\|run\|status\|stop` | Control the background service. `run` stays in the foreground. |
 | `wisdom mcp` | Serve the optional `ledger` tool over MCP. See [agents](agents.md). |
+| `wisdom <group> …` | Commands an add-on package adds, when one is installed; `wisdom --help` names the group. See [Commands from an add-on package](#commands-from-an-add-on-package). |
 
 Every command finds `.wisdom/` from the current folder upward, the way git finds `.git`. `--cwd DIR` starts looking from another folder, and `--data DIR` or `WISDOM_DATA_DIR` names the data folder directly. `--claude-bin`, `--codex-bin` and `--pi-entry` select other installations of a harness.
 
@@ -264,7 +265,7 @@ wisdom open a1 --capture 0f3c8a1e     # a subagent, with the same layers
 wisdom open outside --capture latest  # changes and calls outside any turn
 ```
 
-A recorded session is named by the harness's own session ID, a unique prefix of 8 or more characters, or `latest` (the newest session with a turn). A share is named by its share ID, and a teammate's session a fetch brought by its ID or `<recorder>/<session-id>` ([reading a shared session](#reading-a-shared-session)). A prefix is matched across your own sessions, your shares and the fetched sessions. When it fits more than one session, the command refuses and lists each match with its harness, start time and where it came from (`yours`, `shared with you`, `fetched for a commit`), so you can give more of the ID. Codex and Pi IDs begin with a timestamp, so sessions started in the same minute share their first 8 characters. A session ID that two shares hold, or two machines recorded, is never guessed between: the reply lists the names that open each. The reply is plain text, the same for the CLI, HTTP (`POST /ledger`) and MCP:
+A recorded session is named by the harness's own session ID, a unique prefix of 8 or more characters, or `latest` (the newest session with a turn). A share is named by its share ID, and a teammate's session a fetch brought by its ID or `<recorder>/<session-id>` ([reading a shared session](#reading-a-shared-session)). A prefix is matched across your own sessions, your shares and the fetched sessions. When it fits more than one session, the command refuses and lists each match with its harness, start time and where it came from (`yours`, `shared with you`, `fetched for a commit`), so you can give more of the ID. Codex and Pi IDs begin with a timestamp, so sessions started in the same minute share their first 8 characters. A session ID that two shares hold, or two machines recorded, is never guessed between: the reply lists the names that open each. When nothing here matches, and the team keeps its data in a store that answers reads, that store is asked ([reading a session that is not here](team.md#reading-a-session-that-is-not-here)); with the git remote nothing is. The reply is plain text, the same for the CLI, HTTP (`POST /ledger`) and MCP:
 
 ```text
 session 0f3c8a1e-… · claude-code · closed (exit-0) · version 55
@@ -305,7 +306,7 @@ c2  Bash npm test · failed · 4.1 s
 - **Built in:** `test-failures`, a test run's output without the lines that only say a test passed (node:test, TAP, Jest, Vitest, Mocha, pytest). Failures, stack traces and the summary stay. Runs shorter than 20 lines, and runs it would shorten by less than 200 characters, are left alone. How much it saves in a real review, and whether agents answer as well with it, is not measured yet ([known limits](policy.md#6-known-limits-v0)).
 - **Asked for** with `--filter NAME` (repeatable; `filter: ["test-failures"]` over MCP and HTTP). A continue request carries it, so every page is read the same way.
 - **Switched on for a team** in `wisdom-team.yaml`: `filters: { on: [test-failures] }` runs them on every `open` in that repository. `--raw` still reads every item whole.
-- **Your own**: one `.mjs` file per filter, importing nothing but `node:` modules, in `.wisdom/filters/<name>.mjs` (yours) or listed under `filters.files` in `wisdom-team.yaml` (the team's). The file's default export is `{ name, applies(item), filter(item, { items, links }) }` ([types.ts](../src/read-filters/types.ts)); `filter` returns `{ item, left }`, where `left` says in words what was left out. Only bodies change (a reply's or thinking's `text`, a call's `input` and `output`, a change's `patch`). It runs only after `wisdom team trust`, which trusts it by its exact content: change the file and it stops running until you trust it again. Two filters with one name are both refused.
+- **Your own**: one `.mjs` file per filter, importing nothing but `node:` modules, in `.wisdom/filters/<name>.mjs` (yours) or listed under `filters.files` in `wisdom-team.yaml` (the team's). The file's default export is `{ name, applies(item), filter(item, { items, links }) }` ([types.ts](../src/read-filters/types.ts)); `filter` returns `{ item, left }`, where `left` says in words what was left out. Return a changed copy: a filter that edits the item it was given fails, and the item is shown whole. Only bodies change (a reply's or thinking's `text`, a call's `input` and `output`, a change's `patch`). It runs only after `wisdom team trust`, which trusts it by its exact content: change the file and it stops running until you trust it again. Two filters with one name are both refused.
 - **When something goes wrong** the read goes on, whole: `filter NAME did not run: …` (not found, not trusted, two by that name) under the reply's first line, or `filter NAME failed: …; showing it whole` under the item.
 
 ### From a commit
@@ -342,6 +343,22 @@ A kept record with agent work also shows a **guide** at the end, `guide · plain
 - **History before Wisdom.** Without a team file, main's commits from before the first one Wisdom recorded fold into one line: none of them can have a record. With `wisdom-team.yaml`, the line starts at team mode instead.
 
 It runs as its own process, started by the daemon like Usage, and reads the recordings the way any other reader does, so a build never holds up recording. Its build lives in `.wisdom/commits/`, and `--no-dashboard` or `daemon.dashboard: false` leaves it out too.
+
+## Commands from an add-on package
+
+An add-on package installed beside Wisdom may add one command group, `wisdom <name> …`. It exports:
+
+```js
+export const commands = {
+  name: 'box',                    // one lowercase word
+  about: 'Ask the box.',          // one line, for wisdom --help
+  run: async args => 0,           // every argument after the name, as typed; returns the exit code
+};
+```
+
+- **Its options are its own.** Wisdom reads nothing after the name, so the package answers `wisdom box --help` too. The name comes first: options such as `--cwd` go after it.
+- **It cannot replace a command.** Wisdom's own words come first, the names it used to have included.
+- **It is loaded only when needed:** for `wisdom --help`, and for a word that is no command of Wisdom's. One that cannot be loaded, or offers a name of Wisdom's own, is said there, and every other command works.
 
 ## The background service
 

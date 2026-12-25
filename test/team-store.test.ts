@@ -28,7 +28,7 @@ function clones(): { root: string; a: string; b: string; origin: string } {
 }
 
 test('team store: a store this version does not have is refused by name; git is the default', async () => {
-  await assert.rejects(teamRemote('.', { ...policy, store: 's3' }), /names store: s3, which needs the Wisdom enterprise package/);
+  await assert.rejects(teamRemote('.', { ...policy, store: 's3' }), /names store: s3, which needs the add-on package @wisdomlayer\/enterprise/);
   assert.equal((await teamRemote('.', policy)).name, 'origin');
   assert.equal((await teamRemote('.', { ...policy, remote: 'team' }, 'other')).name, 'other');
 });

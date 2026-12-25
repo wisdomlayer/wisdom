@@ -1,11 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { call } from '../service/client.js';
-import { CAPTURE_API, type Connection } from '../service/daemon.js';
+import { CAPTURE_API, type Connection } from '../service/contract.js';
 import { findDataDir } from '../core/paths.js';
 import { hookState } from '../harnesses/launch.js';
 import { readPolicy } from '../team/gitrefs.js';
-import { wisdomVersion } from './doctor.js';
+import { wisdomVersion } from '../core/version.js';
 import { plain, type Paint } from '../core/style.js';
 
 /** "wisdom" in figlet's ANSI Shadow font, drawn once and kept as text: no 21 MB package to draw it (policy 5.38). */
