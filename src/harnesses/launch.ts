@@ -185,11 +185,15 @@ export function saveOrRemoveSettings(file: string, value: Record<string, unknown
 }
 
 /** Harnesses whose home or project settings point at a Wisdom build that is no longer there (the
- * install moved). Their hooks cannot run, so only the session files can be read until init repairs them.
+ * install moved). Their hooks cannot run, so only the session files can be read until connect
+ * repairs them. A home counts only for an agent the project itself does not connect: one left by
+ * an earlier version records nothing any more, and connect leaves it alone.
  */
 export function staleHooks(dataDir: string): string[] {
-  return (['claude-code', 'codex', 'pi'] as const).filter(harness => (['home', 'project'] as const)
-    .some(place => hookFiles(dataDir, harness, place).some(file => !fs.existsSync(file))));
+  return (['claude-code', 'codex', 'pi'] as const).filter(harness => {
+    const project = hookFiles(dataDir, harness, 'project');
+    return (project.length ? project : hookFiles(dataDir, harness, 'home')).some(file => !fs.existsSync(file));
+  });
 }
 
 /** How one harness's home, or the project, is connected to this copy of Wisdom. `other` means

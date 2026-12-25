@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { installPi, launchPi } from '../src/harnesses/pi/launch.js';
 import { resolveCommand, staleHooks } from '../src/harnesses/launch.js';
-import { installClaudeCode, launchClaudeCode } from '../src/harnesses/claude-code/launch.js';
+import { connectClaudeCode, installClaudeCode, launchClaudeCode } from '../src/harnesses/claude-code/launch.js';
 import { installCodex } from '../src/harnesses/codex/launch.js';
 import { startDaemon } from '../src/service/daemon.js';
 import { call, connectionAt, spool } from '../src/service/client.js';
@@ -378,7 +378,7 @@ test('a moved project keeps recording: sessions follow it and say so; no second 
 });
 
 test('hooks pointing at a build that has moved are named; ones that exist are not', () => {
-  const data = temp('stale');
+  const root = temp('stale'), data = path.join(root, '.wisdom'); fs.mkdirSync(data);
   try {
     assert.deepEqual(staleHooks(data), []);
     installClaudeCode(data); installPi(data);
@@ -386,7 +386,9 @@ test('hooks pointing at a build that has moved are named; ones that exist are no
     const file = path.join(data, 'harnesses', 'claude-code', 'home', 'settings.json');
     fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replaceAll('integrations/claude-code/hook.mjs', 'gone/integrations/claude-code/hook.mjs'));
     assert.deepEqual(staleHooks(data), ['claude-code']);
-  } finally { fs.rmSync(data, { recursive: true, force: true }); }
+    connectClaudeCode(data);
+    assert.deepEqual(staleHooks(data), [], 'connected in the project, so an old home left behind does not count');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
 test('forks that start at their parent\'s first line are still told apart', async () => {
