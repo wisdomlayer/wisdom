@@ -96,9 +96,9 @@ function globalInstall(root: string): { bin: string; addOn: string } {
     fs.mkdirSync(path.dirname(path.join(modules, name)), { recursive: true });
     fs.symlinkSync(path.join(repo, 'node_modules', name), path.join(modules, name), 'junction');
   }
-  const addOn = path.join(modules, '@wisdomlayer', 'enterprise');
+  const addOn = path.join(modules, '@wisdomlayer', 'server');
   fs.mkdirSync(addOn, { recursive: true });
-  fs.writeFileSync(path.join(addOn, 'package.json'), JSON.stringify({ name: '@wisdomlayer/enterprise', version: '0.0.0', type: 'module', exports: './index.js' }));
+  fs.writeFileSync(path.join(addOn, 'package.json'), JSON.stringify({ name: '@wisdomlayer/server', version: '0.0.0', type: 'module', exports: './index.js' }));
   fs.writeFileSync(path.join(addOn, 'index.js'), PACKAGE);
   return { bin: path.join(wisdom, 'dist', 'src', 'bin.js'), addOn };
 }
@@ -176,9 +176,9 @@ test('team store from the add-on package: a real git push sends through it from 
     assert.deepEqual(ask('git'), { found: { from: 'built in' }, remote: 'origin', loaded: false });
     const other = ask('bucket');
     assert.equal(other.loaded, true);
-    assert.match(other.found.missing.message, /names store: bucket, which the installed @wisdomlayer\/enterprise does not have \(it has: folder\)/);
+    assert.match(other.found.missing.message, /names store: bucket, which the installed @wisdomlayer\/server does not have \(it has: folder\)/);
     assert.equal(other.found.missing.why, 'not-offered');
-    assert.deepEqual(ask('folder').found, { from: '@wisdomlayer/enterprise' });
+    assert.deepEqual(ask('folder').found, { from: '@wisdomlayer/server' });
 
     // 2. Without the package: the code still goes, and the hook says what is missing.
     fs.rmSync(installed.addOn, { recursive: true });
@@ -191,7 +191,7 @@ test('team store from the add-on package: a real git push sends through it from 
     recordCommit(alice.data, alice.git('rev-parse', 'HEAD'));
     const without = push();
     assert.equal(without.status, 0, without.stderr);
-    assert.match(without.stderr, /names store: folder, which needs the add-on package @wisdomlayer\/enterprise\. This version keeps the team's data in its git remote \(store: git\)\. Your push is not affected/);
+    assert.match(without.stderr, /names store: folder, which needs the add-on package @wisdomlayer\/server\. This version keeps the team's data in its git remote \(store: git\)\. Your push is not affected/);
     // Nothing was tried, so nothing waits in the outbox: it would only retry what cannot go.
     assert.equal(fs.existsSync(path.join(alice.data, 'links-outbox.json')), false);
     assert.equal(alice.git('rev-parse', 'HEAD'), alice.git('ls-remote', 'origin', 'refs/heads/main').split('\t')[0]);
@@ -201,8 +201,8 @@ test('team store from the add-on package: a real git push sends through it from 
     const team = (await diagnose(alice.data, { claude: 'wisdom-test-no-such-harness', codex: 'wisdom-test-no-such-harness', pi: () => undefined })).filter(check => check.name === 'Team');
     const store = team.find(check => /store: folder/.test(check.detail));
     assert.equal(store?.level, 'problem');
-    assert.match(store!.detail, /needs the add-on package @wisdomlayer\/enterprise.*Until it is installed, nothing reaches the team/);
-    assert.equal(store!.fix, 'npm install -g @wisdomlayer/enterprise');
+    assert.match(store!.detail, /needs the add-on package @wisdomlayer\/server.*Until it is installed, nothing reaches the team/);
+    assert.equal(store!.fix, 'npm install -g @wisdomlayer/server');
   } finally {
     await daemon.close();
     fs.rmSync(root, { recursive: true, force: true });
@@ -245,7 +245,7 @@ test('a command group from the add-on package: it gets its arguments as typed, n
 
     // There, but broken: said, and Wisdom's own commands go on.
     fs.writeFileSync(index, 'import "./gone.js";');
-    assert.match(wisdom('box').stderr, /^Unknown command: box\. Run: wisdom --help \(@wisdomlayer\/enterprise could not be loaded: /);
+    assert.match(wisdom('box').stderr, /^Unknown command: box\. Run: wisdom --help \(@wisdomlayer\/server could not be loaded: /);
     assert.equal(wisdom('--help').status, 0);
     fs.writeFileSync(index, 'export const commands = { name: "Box" };');
     assert.match(wisdom('box').stderr, /adds no command: its commands need a name/);
@@ -260,9 +260,85 @@ test('a command group from the add-on package: it gets its arguments as typed, n
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test('the add-on package under its present name, its earlier one, both, and neither: stores, filters, commands and the doctor find the same one', { skip: !hasGit }, () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'wisdom-package-names-')));
+  try {
+    const { bin, addOn } = globalInstall(root);
+    const now = '@wisdomlayer/server', before = '@wisdomlayer/enterprise';
+    const folder = (name: string) => path.join(path.dirname(addOn), name.split('/')[1]);
+    const marks = path.join(root, 'marks');
+    /** Exactly these packages, each offering a store, a filter and a command that say whose they are. */
+    const install = (...names: string[]) => {
+      for (const name of [now, before]) fs.rmSync(folder(name), { recursive: true, force: true });
+      for (const name of names) {
+        fs.mkdirSync(folder(name));
+        fs.writeFileSync(path.join(folder(name), 'package.json'), JSON.stringify({ name, version: '0.0.0', type: 'module', exports: './index.js' }));
+        fs.writeFileSync(path.join(folder(name), 'index.js'), `import fs from 'node:fs'; fs.appendFileSync(${JSON.stringify(marks)}, '${name} ');
+          export const stores = { folder: () => ({ name: '${name}' }) };
+          export const filters = [{ name: 'tidy', about: '${name}', applies: () => false, filter: item => item }];
+          export const commands = { name: 'box', about: 'Ask the box.', run: () => console.log('${name}') };`);
+      }
+    };
+    const alice = person(root, 'alice', path.join(root, 'origin.git'));
+    const { file } = writePolicy(alice.dir);
+    fs.writeFileSync(file, stringify({ ...parse(fs.readFileSync(file, 'utf8')), store: 'folder' }));
+    const at = (...parts: string[]) => JSON.stringify(pathToFileURL(path.join(path.dirname(bin), ...parts)).href);
+    const script = `const { findStore } = await import(${at('team', 'team-store', 'index.js')});
+      const { loadFilters } = await import(${at('read-filters', 'load.js')});
+      const { diagnose } = await import(${at('setup', 'doctor.js')});
+      const [data, project] = ${JSON.stringify([alice.data, alice.dir])};
+      const asked = async store => { const f = await findStore(store); return f.from ?? f.missing.message; };
+      const filter = await loadFilters(['tidy'], data, project).then(f => ({ about: f.filters[0]?.about, notes: f.notes }), error => ({ error: error.message }));
+      const none = 'wisdom-test-no-such-harness';
+      const doctor = (await diagnose(data, { claude: none, codex: none, pi: () => undefined })).find(c => /store: folder|could not be loaded/.test(c.detail));
+      console.log(JSON.stringify({ store: await asked('folder'), other: await asked('bucket'), filter, builtIn: (await loadFilters(['test-failures'], data, project)).notes, doctor }));`;
+    const look = () => {
+      fs.rmSync(marks, { force: true });
+      const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], { cwd: root, encoding: 'utf8', windowsHide: true });
+      assert.equal(run.status, 0, run.stderr);
+      const box = spawnSync(process.execPath, [bin, 'box'], { cwd: root, encoding: 'utf8', windowsHide: true, env: { ...process.env, NO_COLOR: '1' } });
+      const loaded = fs.existsSync(marks) ? [...new Set(fs.readFileSync(marks, 'utf8').trim().split(' '))] : [];
+      return { ...JSON.parse(run.stdout), box, loaded };
+    };
+
+    for (const [names, used] of [[[now], now], [[before], before], [[now, before], now]] as const) {
+      install(...names);
+      const found = look(), what = names.join(' and ');
+      assert.equal(found.store, used, what);
+      assert.match(found.other, new RegExp(`which the installed ${used} does not have \\(it has: folder\\)`), what);
+      assert.deepEqual(found.filter, { about: used, notes: [] }, what);
+      assert.equal(found.box.stdout, `${used}\n`, what);
+      assert.equal(found.doctor.level, 'ok', what);
+      assert.ok(found.doctor.detail.endsWith(`from ${used}`), what);
+      assert.deepEqual(found.loaded, [used], `${what}: only the one used is loaded`);
+    }
+
+    // Neither: every message names the present package.
+    install();
+    const neither = look();
+    assert.match(neither.store, /needs the add-on package @wisdomlayer\/server\./);
+    assert.match(neither.filter.error, /^No filter is named tidy/);
+    assert.equal(neither.box.stderr, 'Unknown command: box. Run: wisdom --help\n');
+    assert.equal(neither.doctor.level, 'problem');
+    assert.equal(neither.doctor.fix, 'npm install -g @wisdomlayer/server');
+    assert.doesNotMatch(JSON.stringify(neither), /enterprise/);
+
+    // The present one there but broken (a module it needs is missing): said, never hidden behind the earlier one.
+    install(now, before);
+    fs.writeFileSync(path.join(folder(now), 'index.js'), 'import "wisdom-test-no-such-module";');
+    const broken = look();
+    assert.match(broken.store, /^@wisdomlayer\/server could not be loaded: /);
+    assert.match(broken.box.stderr, /@wisdomlayer\/server could not be loaded: /);
+    assert.match(broken.builtIn.join(), /^no filter from the add-on package: @wisdomlayer\/server could not be loaded: /, 'a read with another filter goes on and says so');
+    assert.equal(broken.doctor.level, 'problem');
+    assert.equal(broken.doctor.fix, 'npm install -g @wisdomlayer/server');
+    assert.deepEqual(broken.loaded, []);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test('team store: with no add-on package, git still answers and any other store is found missing', async () => {
   assert.equal((await teamRemote('.', { version: 1, repoId: 'x', store: 'git' })).name, 'origin');
   assert.deepEqual(await findStore('git'), { from: 'built in' });
   const missing = await findStore('folder');
-  assert.ok('missing' in missing && /needs the add-on package @wisdomlayer\/enterprise/.test(missing.missing.message) && missing.missing.why === 'not-installed');
+  assert.ok('missing' in missing && /needs the add-on package @wisdomlayer\/server/.test(missing.missing.message) && missing.missing.why === 'not-installed');
 });

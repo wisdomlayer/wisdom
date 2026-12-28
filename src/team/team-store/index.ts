@@ -1,6 +1,6 @@
 /** The team's store a repository names in wisdom-team.yaml (`store:`, git by default). Another
  * store is added by name (registerStore), or found in the add-on package's
- * `stores` (core/version.ts) when the team file names one this process has not got:
+ * `stores` (core/add-on.ts) when the team file names one this process has not got:
  * a git hook, a team command and the CI check each run in their own process, so each looks there
  * itself (policy 11.11). `store: git` loads nothing. */
 import { loadAddOn } from '../../core/add-on.js';
@@ -30,7 +30,7 @@ export function registerStore(name: string, make: StoreMaker): void {
   stores.set(name, make);
 }
 
-type Offer = { stores: Map<string, StoreMaker> } | { error: string } | undefined;
+type Offer = { stores: Map<string, StoreMaker>; from: string } | { error: string } | undefined;
 
 /** What the add-on package offers, loaded once per process and only when a team file names a
  * store this process has not got: its stores by name, or why it could not be loaded (undefined:
@@ -42,14 +42,14 @@ function addOn(): Promise<Offer> {
     if (!loaded || 'error' in loaded) return loaded;
     const found = new Map<string, StoreMaker>();
     for (const [name, make] of Object.entries<unknown>(loaded.pkg.stores ?? {})) if (name !== 'git' && typeof make === 'function') found.set(name, make as StoreMaker);
-    return { stores: found };
+    return { stores: found, from: loaded.name };
   });
   return offered;
 }
 
 const notInstalled = (store: string) => `wisdom-team.yaml names store: ${store}, which needs the add-on package ${ADD_ON}. This version keeps the team's data in its git remote (store: git).`;
-const notOffered = (store: string, offers: Map<string, StoreMaker>) =>
-  `wisdom-team.yaml names store: ${store}, which the installed ${ADD_ON} does not have (it has: ${[...offers.keys()].join(', ') || 'no stores'}).`;
+const notOffered = (store: string, from: string, offers: Map<string, StoreMaker>) =>
+  `wisdom-team.yaml names store: ${store}, which the installed ${from} does not have (it has: ${[...offers.keys()].join(', ') || 'no stores'}).`;
 
 /** The maker of a store a team file names, or why there is none. */
 async function maker(store: string): Promise<{ make: StoreMaker; from: string } | { missing: StoreMissing }> {
@@ -59,7 +59,7 @@ async function maker(store: string): Promise<{ make: StoreMaker; from: string } 
   if (!pkg) return { missing: new StoreMissing(notInstalled(store), 'not-installed') };
   if ('error' in pkg) return { missing: new StoreMissing(pkg.error, 'broken') };
   const make = pkg.stores.get(store);
-  return make ? { make, from: ADD_ON } : { missing: new StoreMissing(notOffered(store, pkg.stores), 'not-offered') };
+  return make ? { make, from: pkg.from } : { missing: new StoreMissing(notOffered(store, pkg.from, pkg.stores), 'not-offered') };
 }
 
 /** Where the store a team file names comes from, without making it (wisdom doctor). */
