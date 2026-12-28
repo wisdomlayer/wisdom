@@ -1,7 +1,7 @@
 /** Finding filters by name (policy 11.8), in the daemon only, before a read. Three places:
  *
  *   built in        src/read-filters/builtin/, shipped with Wisdom
- *   the add-on      the `filters` of the add-on package (core/version.ts), when it is installed
+ *   the add-on      the `filters` of the add-on package (core/add-on.ts), when it is installed
  *   the company's   .wisdom/filters/<name>.mjs (this person's), or a file wisdom-team.yaml lists
  *                   under filters.files (the team's); the file's name is the filter's name
  *
@@ -12,7 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { ADD_ON } from '../core/version.js';
+import { loadAddOn } from '../core/add-on.js';
 import { readPolicy, trusted } from '../team/gitrefs.js';
 import { FILTER_NAME, type Filter } from './types.js';
 import { BUILT_IN } from './builtin/index.js';
@@ -40,11 +40,12 @@ function shaped(value: any, name: string, from: string): Filter {
 }
 
 async function addOn(): Promise<Found[]> {
-  let pkg: any;
-  try { pkg = await import(ADD_ON); }
-  catch (error: any) { if (error?.code === 'ERR_MODULE_NOT_FOUND') return []; throw error; }
+  const loaded = await loadAddOn();
+  if (!loaded) return [];
+  if ('error' in loaded) throw new Error(loaded.error);
+  const { pkg, name: from } = loaded;
   const list: Filter[] = Array.isArray(pkg.filters) ? pkg.filters : Object.values(pkg.filters ?? {});
-  return list.map(filter => ({ name: filter.name, from: ADD_ON, load: async () => filter }));
+  return list.map(filter => ({ name: filter.name, from, load: async () => filter }));
 }
 
 /** A company file: read once, trusted by its content, run from that content. */
@@ -84,7 +85,7 @@ export async function loadFilters(asked: string[], dataDir: string, project: str
   if (!names.length) return { filters: [], notes, asked };
   const found: Found[] = [
     ...BUILT_IN.map(filter => ({ name: filter.name, from: 'built in', load: async () => filter })),
-    ...await addOn().catch(error => { notes.push(`${ADD_ON} did not load: ${error instanceof Error ? error.message : error}`); return []; }),
+    ...await addOn().catch(error => { notes.push(`no filter from the add-on package: ${error instanceof Error ? error.message : error}`); return []; }),
     ...companyFiles(dataDir, project).map(({ file, label }) => companyFile(file, label, dataDir)),
   ];
   const filters: Filter[] = [];
