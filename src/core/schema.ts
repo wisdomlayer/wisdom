@@ -160,9 +160,3 @@ export interface LedgerRecord {
   sourceOffset?: number;
   sourceLength?: number;
 }
-
-// Human-readable summaries are navigation hints, never replacements for evidence.
-export function preview(value: unknown, limit = 240): string {
-  const text = typeof value === 'string' ? value : JSON.stringify(value) ?? '';
-  return text.replace(/\s+/g, ' ').slice(0, limit);
-}

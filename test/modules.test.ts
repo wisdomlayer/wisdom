@@ -57,6 +57,13 @@ test('the daemon\'s client and the hooks load neither the daemon nor its storage
   }
 });
 
+test('hooks, glance and open do not load zod: it takes longer than all the rest', () => {
+  for (const entry of ['service/client.js', 'harnesses/claude-code/hook.js', 'harnesses/codex/hook.js', 'harnesses/pi/extension.js', 'read-command.js']) {
+    const loads = [...reaches(entry)].filter(file => /^import\s[^;]*['"]zod['"]/m.test(fs.readFileSync(path.join(src, file), 'utf8')));
+    assert.deepEqual(loads, [], entry);
+  }
+});
+
 test('glance and open load neither the daemon, the MCP library nor what answers the read', () => {
   const heavy = [...reaches('read-command.js')].filter(file => /^(cli|service\/(daemon|mcp)|read\/|record\/|setup\/|share\/)/.test(file));
   assert.deepEqual(heavy, []);
