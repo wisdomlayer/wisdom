@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The pictures in README.md</title>
+<!-- Source of docs/assets/banner.png (#banner), find-the-reason.png (#find) and how-it-works.png (#how). Take each
+     element's screenshot with deviceScaleFactor 2 and omitBackground: true, which keeps the round corners transparent.
+     Cream is what a person said, a square is one step of the agent, red one that failed, green what Wisdom keeps.
+     The session is a real one, e084c001 in the docs' sample project: 3 requests, 8 + 4 + 1 steps, commit 9c983e2. -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=block">
+<style>
+  :root { --bg:#0a0c0b; --panel:#111413; --line:#262c29; --line2:#39413d; --fg:#f1f4f2; --dim:#aab3af; --faint:#8a948f;
+          --cream:#f1e3c4; --green:#45d483; --red:#f0716a; --step:#6d7873; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html, body { background:transparent; }
+  body { width:1000px; font:16px/1.4 'IBM Plex Sans',sans-serif; color:var(--fg); -webkit-font-smoothing:antialiased; }
+  code, .mono { font-family:'IBM Plex Mono',monospace; }
+  .frame { position:relative; width:1000px; padding:40px; border:1px solid var(--line2); border-radius:14px; background:var(--bg); overflow:hidden; }
+  .frame + .frame { margin-top:40px; }
+  h2 { font-size:40px; line-height:1.1; font-weight:500; letter-spacing:-.03em; }
+  h3 { font-size:19px; font-weight:500; }
+  .sub { margin-top:10px; font-size:18px; color:var(--dim); }
+  .steps { display:flex; gap:6px; }
+  .steps i { width:15px; height:15px; border-radius:2px; background:var(--step); }
+  .steps i.bad { background:var(--red); }
+  .steps i.on { background:var(--green); }
+
+  /* 1: the session, and what is left of it */
+  .grid { display:grid; grid-template-columns:118px 262px 1fr 196px; column-gap:16px; margin-top:34px; }
+  .grid > .who { align-self:center; font-size:16px; line-height:1.3; color:var(--dim); }
+  .said { position:relative; padding:14px 17px 15px; border-radius:12px; border:1px solid #574f3c; background:#1b1912; color:var(--cream); font-size:17.5px; line-height:1.36; }
+  .said::after { content:''; position:absolute; left:20px; bottom:-8px; width:14px; height:14px; transform:rotate(45deg); background:#1b1912; border:solid #574f3c; border-width:0 1px 1px 0; }
+  .said.key { background:var(--cream); border-color:var(--cream); color:#1d1a12; font-weight:500; }
+  .said.key::after { background:var(--cream); border-color:var(--cream); }
+  .work { padding:24px 0 26px 4px; }
+  .work p { margin-top:9px; font-size:16px; color:var(--dim); }
+  .grid .rule { grid-column:1/-1; height:1px; background:var(--line); margin-bottom:22px; }
+  .lost { grid-column:2/4; display:flex; align-items:center; padding:0 18px; height:62px; border:1px dashed var(--line2); border-radius:8px; color:var(--faint); font-size:16.5px; }
+  .left { height:62px; display:flex; flex-direction:column; justify-content:center; padding:0 16px; border-radius:8px; background:#2a302d; font-size:16px; line-height:1.3; }
+  .all { grid-column:2/5; height:62px; margin-top:14px; display:flex; justify-content:space-between; align-items:center; padding:0 18px; border-radius:8px; background:var(--green); color:#06150c; font-size:18px; font-weight:500; }
+  .grid .w { margin-top:14px; color:var(--green); font-weight:500; }
+
+  /* 2: ways back to one request */
+  .find { display:grid; grid-template-columns:398px 92px 1fr; margin-top:30px; }
+  .ways { display:grid; gap:12px; list-style:none; }
+  .ways li { height:74px; padding:12px 18px; border:1px solid var(--line2); border-radius:10px; background:var(--panel); }
+  .ways b { display:block; font-size:17px; font-weight:500; }
+  .ways code { font-size:14.5px; color:var(--dim); white-space:nowrap; }
+  .ways .agent { border-color:#574f3c; background:#1b1912; }
+  .ways .agent span { font-size:16px; color:var(--cream); }
+  .find svg { display:block; width:92px; height:418px; }
+  .turn { border:1px solid var(--green); border-radius:12px; background:var(--panel); overflow:hidden; }
+  .turn .said { margin:18px 20px 0; font-size:19px; }
+  .turn .meta { padding:16px 20px 0; font-size:15.5px; color:var(--dim); }
+  .turn ol { list-style:none; padding:26px 20px 0 24px; }
+  .turn ol li { display:flex; align-items:center; gap:13px; height:31px; font:15px 'IBM Plex Mono',monospace; color:var(--dim); }
+  .turn ol i { width:13px; height:13px; border-radius:2px; background:var(--step); }
+  .turn ol .bad i { background:var(--red); }
+  .turn ol em { margin-left:auto; font-style:normal; color:var(--faint); }
+  .turn .reply { margin:14px 20px 0; padding-top:13px; border-top:1px solid var(--line); font-size:16px; color:var(--fg); }
+
+  /* 3: record, connect, read */
+  .three { display:grid; grid-template-columns:repeat(3,1fr); margin:-40px -40px 0; }
+  .three > div { padding:32px 30px 28px; }
+  .three > div + div { border-left:1px solid var(--line); }
+  .three h3 { font-size:23px; letter-spacing:-.015em; }
+  .three h3 b { margin-right:9px; font-weight:500; color:var(--green); }
+  .three p { margin-top:7px; min-height:46px; font-size:16px; color:var(--dim); }
+  .three svg { display:block; width:100%; height:182px; margin-top:12px; font:15px 'IBM Plex Sans',sans-serif; }
+  .three svg text { fill:var(--dim); }
+  .three svg .m { font-family:'IBM Plex Mono',monospace; font-size:14px; }
+  .three svg .f { fill:var(--fg); }
+  .three svg .box { fill:var(--panel); stroke:var(--line2); }
+  .three svg .wire { fill:none; stroke:var(--green); stroke-width:1.5; }
+  .share { display:flex; align-items:center; gap:14px; margin:0 -40px -40px; padding:20px 30px; border-top:1px dashed var(--line2); font-size:16.5px; color:var(--dim); }
+  .share b { font-weight:500; color:var(--fg); }
+</style>
+</head>
+<body>
+
+<section class="frame" id="banner">
+  <h2>A commit is the end of a conversation.</h2>
+  <p class="sub">One agent session, from the first request to the commit</p>
+  <div class="grid">
+    <p class="who">What was<br>asked</p>
+    <p class="said">… email them every morning at 9 until they pay. and lock their account once they're 14 days late</p>
+    <p class="said key">take the lock out. northwind pays 3 weeks late every single month and they're our biggest customer</p>
+    <p class="said" style="align-self:end">good. commit it …</p>
+
+    <p class="who">What the<br>agent did</p>
+    <div class="work"><div class="steps"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><p>8 steps: builds emails and lock</p></div>
+    <div class="work"><div class="steps"><i></i><i></i><i></i><i></i></div><p>4 steps: takes the lock out</p></div>
+    <div class="work"><div class="steps"><i></i></div><p>1 step: commits</p></div>
+
+    <div class="rule"></div>
+    <p class="who">Git keeps</p>
+    <p class="lost">no requests, no change of mind, no steps</p>
+    <p class="left">the final code<br>and a message</p>
+    <p class="who w">Wisdom<br>keeps</p>
+    <p class="all"><span>every request, step and change</span><span>linked to the commit</span></p>
+  </div>
+</section>
+
+<section class="frame" id="find">
+  <h2>Five ways back to the reason</h2>
+  <div class="find">
+    <ul class="ways">
+      <li class="agent"><b>Ask your agent</b><span>“Why don't we lock late accounts?”</span></li>
+      <li><b>From a line of code</b><code>git blame, then glance --commit</code></li>
+      <li><b>From a commit</b><code>wisdom glance --commit 9c983e2</code></li>
+      <li><b>From a file</b><code>wisdom glance --file src/overdue.ts</code></li>
+      <li><b>From a few words</b><code>wisdom glance --search "lock account"</code></li>
+    </ul>
+    <svg viewBox="0 0 92 418" fill="none" stroke="#45d483" stroke-width="1.5">
+      <path d="M0 37H34Q46 37 46 49V369Q46 381 34 381H0M0 123H46M0 209H92M0 295H46"/><path d="M84 202l8 7-8 7"/>
+    </svg>
+    <div class="turn">
+      <p class="meta">Request 2 of 3, in Karan's Claude Code session</p>
+      <p class="said key">take the lock out. northwind pays 3 weeks late every single month and they're our biggest customer</p>
+      <ol>
+        <li class="bad"><i></i>Bash<em>failed</em></li>
+        <li><i></i>Write src/overdue.ts<em>+3 −13</em></li>
+        <li><i></i>Edit test/overdue.test.ts<em>+4 −6</em></li>
+        <li><i></i>Bash npm test<em>ok</em></li>
+      </ol>
+      <p class="reply">“The lock is gone for every customer, and so are the lines about it in the emails.”</p>
+    </div>
+  </div>
+</section>
+
+<section class="frame" id="how">
+  <div class="three">
+    <div>
+      <h3><b>1</b>Record</h3>
+      <p>Your agent's hooks report each request and step as it happens.</p>
+      <svg viewBox="0 8 272 164">
+        <image href="../../dashboard/assets/icons/claude-code.svg" x="0" y="17" width="20" height="20"/><text x="30" y="32">Claude Code</text>
+        <image href="../../dashboard/assets/icons/codex.png" x="0" y="81" width="20" height="20"/><text x="30" y="96">Codex</text>
+        <image href="../../dashboard/assets/icons/pi.svg" x="0" y="145" width="20" height="20" style="filter:invert(1)"/><text x="30" y="160">Pi</text>
+        <path class="wire" d="M120 27h16q10 0 10 10v108q0 10-10 10h-86M80 91h84"/>
+        <rect class="box" x="164" y="22" width="107" height="138" rx="8"/>
+        <g fill="#f1e3c4"><rect x="180" y="40" width="58" height="9" rx="2"/><rect x="180" y="82" width="74" height="9" rx="2"/></g>
+        <g fill="#6d7873"><rect x="180" y="57" width="12" height="12" rx="2"/><rect x="197" y="57" width="12" height="12" rx="2"/><rect x="214" y="57" width="12" height="12" rx="2"/><rect x="180" y="99" width="12" height="12" rx="2"/><rect x="197" y="99" width="12" height="12" rx="2"/></g>
+        <text x="180" y="143" class="m f">.wisdom/</text>
+      </svg>
+    </div>
+    <div>
+      <h3><b>2</b>Connect</h3>
+      <p>At each commit, every part is matched to the step that wrote it.</p>
+      <svg viewBox="0 8 272 164">
+        <rect class="box" x="1" y="22" width="150" height="138" rx="8"/>
+        <text x="16" y="47" class="m f">9c983e2</text>
+        <g fill="#1d3a2a"><rect x="12" y="60" width="128" height="34" rx="3"/><rect x="12" y="108" width="128" height="34" rx="3"/></g>
+        <g fill="#5f9f7b"><rect x="21" y="69" width="92" height="5" rx="2"/><rect x="21" y="80" width="64" height="5" rx="2"/><rect x="21" y="117" width="76" height="5" rx="2"/><rect x="21" y="128" width="100" height="5" rx="2"/></g>
+        <path class="wire" d="M140 77h40q8 0 8-8v-8q0-8 8-8h12M140 125h68"/>
+        <rect x="208" y="45" width="16" height="16" rx="2" fill="#45d483"/><rect x="208" y="117" width="16" height="16" rx="2" fill="#45d483"/>
+        <rect x="208" y="69" width="16" height="16" rx="2" fill="#6d7873"/><rect x="208" y="93" width="16" height="16" rx="2" fill="#6d7873"/>
+        <text x="234" y="58">step</text><text x="234" y="130">step</text>
+      </svg>
+    </div>
+    <div>
+      <h3><b>3</b>Read</h3>
+      <p>The same record for you and for whichever agent works next.</p>
+      <svg viewBox="0 8 272 164">
+        <rect class="box" x="1" y="22" width="270" height="38" rx="8"/><text x="16" y="46" class="m f">&gt; wisdom open t2</text><text x="256" y="46" text-anchor="end">terminal</text>
+        <rect class="box" x="1" y="72" width="270" height="38" rx="8"/><circle cx="20" cy="91" r="4" fill="#6d7873"/><circle cx="33" cy="91" r="4" fill="#6d7873"/><circle cx="46" cy="91" r="4" fill="#6d7873"/><text x="256" y="96" text-anchor="end">browser</text>
+        <rect x="1" y="122" width="270" height="38" rx="8" fill="#1b1912" stroke="#574f3c"/><text x="16" y="146" style="fill:#f1e3c4">“why is it like this?”</text><text x="256" y="146" text-anchor="end">your agent</text>
+      </svg>
+    </div>
+  </div>
+  <p class="share"><span><b>All of this stays on your machine.</b> Sharing with your team, through your own git remote, is a separate choice.</span></p>
+</section>
+</body>
+</html>
